@@ -1,0 +1,950 @@
+using System;
+using System.Collections.Generic;
+using Colossal.Mathematics;
+using Game.Prefabs;
+using Game.Simulation;
+using Unity.Collections;
+using Unity.Entities;
+using Unity.Jobs;
+using Unity.Mathematics;
+
+namespace CS2MCP
+{
+    /// <summary>
+    /// Whole-map hierarchical grid plan (planning only): classifies every grid
+    /// edge by terrain slope / water / obstacle crossings and picks tunnel
+    /// crossing points roughly every crossingSpacing metres along each obstacle
+    /// corridor (preferring higher-class roads).
+    /// </summary>
+    public sealed partial class RequestHandlers
+    {
+        private sealed class CityGridLine
+        {
+            public float Coord;
+            public int Level;
+            public string ClassName;
+            public string Prefab;
+        }
+
+        private sealed class CityGridEdge
+        {
+            public int Id;
+            public float X1;
+            public float Z1;
+            public float X2;
+            public float Z2;
+            public int Level;
+            public string ClassName;
+            public string Prefab;
+            public bool BigWater;
+            public bool Steep;
+            public bool HasRiver;
+            public bool HasObstacle;
+            public bool Selected;
+        }
+
+        private sealed class CityWaterRun
+        {
+            public float Start;
+            public float End;
+            public bool IsBig;
+            public int CorridorId;
+        }
+
+        private sealed class CityCorridor
+        {
+            public int Id;
+            public string Kind;
+            public float2 Axis;
+            public float UMin;
+            public float UMax;
+            public float Length;
+            public int CandidateCount;
+            public int SelectedCount;
+        }
+
+        private sealed class CityCrossingCandidate
+        {
+            public int EdgeId;
+            public int CorridorId;
+            public string Kind;
+            public float U;
+            public float Station;
+            public float X;
+            public float Z;
+            public int Level;
+        }
+
+        private static bool IsMultipleOf(float value, int spacing)
+        {
+            float q = value / spacing;
+            return math.abs(q - math.round(q)) < 1e-4f;
+        }
+
+        private static int LineLevelOf(float coord, int primary, int secondary, int local)
+        {
+            if (primary > 0 && IsMultipleOf(coord, primary))
+            {
+                return 0;
+            }
+            if (secondary > 0 && IsMultipleOf(coord, secondary))
+            {
+                return 1;
+            }
+            if (local > 0 && IsMultipleOf(coord, local))
+            {
+                return 2;
+            }
+            return -1;
+        }
+
+        private static string ClassNameOf(int level)
+        {
+            switch (level)
+            {
+                case 0: return "primary";
+                case 1: return "secondary";
+                case 2: return "local";
+                default: return "unknown";
+            }
+        }
+
+        private static string PrefabOf(int level)
+        {
+            switch (level)
+            {
+                case 0: return "Large Road";
+                case 1: return "Medium Road";
+                case 2: return "Small Road";
+                default: return "Small Road";
+            }
+        }
+
+        private static List<CityGridLine> BuildCityLines(float min, float max, int primary, int secondary, int local)
+        {
+            var byCoord = new Dictionary<int, CityGridLine>();
+            int[] spacings = { primary, secondary, local };
+            foreach (int spacing in spacings)
+            {
+                if (spacing <= 0)
+                {
+                    continue;
+                }
+                int k0 = (int)math.ceil(min / spacing);
+                int k1 = (int)math.floor(max / spacing);
+                for (int k = k0; k <= k1; k++)
+                {
+                    int coord = k * spacing;
+                    if (byCoord.ContainsKey(coord))
+                    {
+                        continue;
+                    }
+                    int level = LineLevelOf(coord, primary, secondary, local);
+                    if (level < 0)
+                    {
+                        continue;
+                    }
+                    byCoord[coord] = new CityGridLine
+                    {
+                        Coord = coord,
+                        Level = level,
+                        ClassName = ClassNameOf(level),
+                        Prefab = PrefabOf(level),
+                    };
+                }
+            }
+            var lines = new List<CityGridLine>(byCoord.Values);
+            lines.Sort((a, b) => a.Coord.CompareTo(b.Coord));
+            return lines;
+        }
+
+        private static float TerrainSlopeAt(TerrainHeightData heightData, float x, float z)
+        {
+            const float d = 8f;
+            float gx = (TerrainUtils.SampleHeight(ref heightData, new float3(x + d, 0f, z))
+                        - TerrainUtils.SampleHeight(ref heightData, new float3(x - d, 0f, z))) / (2f * d);
+            float gz = (TerrainUtils.SampleHeight(ref heightData, new float3(x, 0f, z + d))
+                        - TerrainUtils.SampleHeight(ref heightData, new float3(x, 0f, z - d))) / (2f * d);
+            return math.length(new float2(gx, gz));
+        }
+
+        private BridgeResponse PlanCity(BridgeRequest request)
+        {
+            if (!TryGetCity(out _, out BridgeResponse error))
+            {
+                return error;
+            }
+
+            int primary = request.TryGetInt("primary", out int rawPrimary) ? math.clamp(rawPrimary, 0, 5000) : 500;
+            int secondary = request.TryGetInt("secondary", out int rawSecondary) ? math.clamp(rawSecondary, 0, 5000) : 250;
+            int local = request.TryGetInt("local", out int rawLocal) ? math.clamp(rawLocal, 0, 5000) : 125;
+            if (primary == 0 && secondary == 0 && local == 0)
+            {
+                return BridgeResponse.Error(400, "at least one of primary/secondary/local spacing must be > 0");
+            }
+            const float mapHalf = 7168f;
+            float minX = request.TryGetFloat("minX", out float rawMinX) ? math.clamp(rawMinX, -mapHalf, mapHalf) : -mapHalf;
+            float maxX = request.TryGetFloat("maxX", out float rawMaxX) ? math.clamp(rawMaxX, -mapHalf, mapHalf) : mapHalf;
+            float minZ = request.TryGetFloat("minZ", out float rawMinZ) ? math.clamp(rawMinZ, -mapHalf, mapHalf) : -mapHalf;
+            float maxZ = request.TryGetFloat("maxZ", out float rawMaxZ) ? math.clamp(rawMaxZ, -mapHalf, mapHalf) : mapHalf;
+            if (minX >= maxX || minZ >= maxZ)
+            {
+                return BridgeResponse.Error(400, "region is empty: require minX < maxX and minZ < maxZ");
+            }
+            float maxTerrainSlope = request.TryGetFloat("maxTerrainSlope", out float rawSlope) ? math.clamp(rawSlope, 0.02f, 0.5f) : 0.12f;
+            float waterDepth = request.TryGetFloat("waterDepth", out float rawWaterDepth) ? math.max(0.05f, rawWaterDepth) : 0.5f;
+            float maxWaterWidth = request.TryGetFloat("maxWaterWidth", out float rawMaxWaterWidth) ? math.max(20f, rawMaxWaterWidth) : 180f;
+            float crossingSpacing = request.TryGetFloat("crossingSpacing", out float rawSpacing) ? math.clamp(rawSpacing, 100f, 5000f) : 1000f;
+            float sampleStep = request.TryGetFloat("sampleStep", out float rawSampleStep) ? math.clamp(rawSampleStep, 5f, 100f) : 25f;
+            int limit = request.TryGetInt("limit", out int rawLimit) ? math.clamp(rawLimit, 1, 2000) : 100;
+
+            List<CityGridLine> xLines = BuildCityLines(minX, maxX, primary, secondary, local);
+            List<CityGridLine> zLines = BuildCityLines(minZ, maxZ, primary, secondary, local);
+            if (xLines.Count < 2 || zLines.Count < 2)
+            {
+                return BridgeResponse.Error(400, "region needs at least two grid lines per axis");
+            }
+
+            TerrainSystem terrain = World.GetOrCreateSystemManaged<TerrainSystem>();
+            TerrainHeightData heightData = terrain.GetHeightData();
+            WaterSystem water = World.GetOrCreateSystemManaged<WaterSystem>();
+            WaterSurfaceData<SurfaceWater> surface = water.GetSurfaceData(out JobHandle waterDeps);
+            waterDeps.Complete();
+
+            // Coarse water mask for grouping crossings into river/lake bodies.
+            const int waterRes = 256;
+            float waterCell = (2f * mapHalf) / waterRes;
+            int[] waterLabels = new int[waterRes * waterRes];
+            var waterComponents = new List<CityCorridor>();
+            var labelToComponent = new List<int> { -1 };
+            int nextLabel = 1;
+            var queue = new Queue<int>();
+            for (int iz = 0; iz < waterRes; iz++)
+            {
+                for (int ix = 0; ix < waterRes; ix++)
+                {
+                    int startIndex = iz * waterRes + ix;
+                    if (waterLabels[startIndex] != 0)
+                    {
+                        continue;
+                    }
+                    float wx = -mapHalf + (ix + 0.5f) * waterCell;
+                    float wz = -mapHalf + (iz + 0.5f) * waterCell;
+                    if (WaterUtils.SampleDepth(ref surface, new float3(wx, 0f, wz)) <= waterDepth)
+                    {
+                        continue;
+                    }
+                    var cells = new List<int>();
+                    int label = nextLabel++;
+                    waterLabels[startIndex] = label;
+                    queue.Enqueue(startIndex);
+                    while (queue.Count > 0)
+                    {
+                        int index = queue.Dequeue();
+                        cells.Add(index);
+                        int cx = index % waterRes;
+                        int cz = index / waterRes;
+                        if (cx > 0) EnqueueWater(index - 1, label, cells, queue, waterLabels, waterRes, surface, waterDepth, waterCell);
+                        if (cx < waterRes - 1) EnqueueWater(index + 1, label, cells, queue, waterLabels, waterRes, surface, waterDepth, waterCell);
+                        if (cz > 0) EnqueueWater(index - waterRes, label, cells, queue, waterLabels, waterRes, surface, waterDepth, waterCell);
+                        if (cz < waterRes - 1) EnqueueWater(index + waterRes, label, cells, queue, waterLabels, waterRes, surface, waterDepth, waterCell);
+                    }
+                    if (cells.Count < 4)
+                    {
+                        labelToComponent.Add(-1);
+                        continue;
+                    }
+                    float sx = 0f, sz = 0f;
+                    foreach (int cell in cells)
+                    {
+                        sx += -mapHalf + (cell % waterRes + 0.5f) * waterCell;
+                        sz += -mapHalf + (cell / waterRes + 0.5f) * waterCell;
+                    }
+                    float mx = sx / cells.Count;
+                    float mz = sz / cells.Count;
+                    float sxx = 0f, sxz = 0f, szz = 0f;
+                    foreach (int cell in cells)
+                    {
+                        float dx = -mapHalf + (cell % waterRes + 0.5f) * waterCell - mx;
+                        float dz = -mapHalf + (cell / waterRes + 0.5f) * waterCell - mz;
+                        sxx += dx * dx;
+                        sxz += dx * dz;
+                        szz += dz * dz;
+                    }
+                    float angle = 0.5f * math.atan2(2f * sxz, sxx - szz);
+                    float2 axis = new float2(math.cos(angle), math.sin(angle));
+                    float2 minor = new float2(-axis.y, axis.x);
+                    float uMin = float.MaxValue, uMax = float.MinValue;
+                    float vMin = float.MaxValue, vMax = float.MinValue;
+                    foreach (int cell in cells)
+                    {
+                        float x = -mapHalf + (cell % waterRes + 0.5f) * waterCell;
+                        float z = -mapHalf + (cell / waterRes + 0.5f) * waterCell;
+                        float u = x * axis.x + z * axis.y;
+                        float v = x * minor.x + z * minor.y;
+                        uMin = math.min(uMin, u);
+                        uMax = math.max(uMax, u);
+                        vMin = math.min(vMin, v);
+                        vMax = math.max(vMax, v);
+                    }
+                    float minorWidth = vMax - vMin;
+                    float majorLength = uMax - uMin;
+                    bool isRiver = minorWidth <= maxWaterWidth && majorLength >= maxWaterWidth * 1.5f;
+                    if (isRiver)
+                    {
+                        var corridor = new CityCorridor
+                        {
+                            Id = -1,
+                            Kind = "river",
+                            Axis = axis,
+                            UMin = uMin,
+                            UMax = uMax,
+                            Length = majorLength,
+                        };
+                        labelToComponent.Add(waterComponents.Count);
+                        waterComponents.Add(corridor);
+                    }
+                    else
+                    {
+                        labelToComponent.Add(-1);
+                    }
+                }
+            }
+
+            // River corridors + two orientation fallbacks for narrow rivers missed by the coarse mask.
+            var corridors = new List<CityCorridor>();
+            foreach (CityCorridor river in waterComponents)
+            {
+                river.Id = corridors.Count;
+                corridors.Add(river);
+            }
+            int fallbackHorizontal = -1;
+            int fallbackVertical = -1;
+
+            // Network obstacle corridors: union-find over obstacle edges sharing an end node (same kind).
+            List<ObstacleEdge> obstacleEdges = CollectObstacleEdges();
+            int[] parent = new int[obstacleEdges.Count];
+            for (int i = 0; i < parent.Length; i++)
+            {
+                parent[i] = i;
+            }
+            var nodeOwner = new Dictionary<string, int>();
+            for (int i = 0; i < obstacleEdges.Count; i++)
+            {
+                ObstacleEdge edge = obstacleEdges[i];
+                foreach (Entity node in new[] { edge.StartNode, edge.EndNode })
+                {
+                    string key = edge.Kind + ":" + node.Index + ":" + node.Version;
+                    if (nodeOwner.TryGetValue(key, out int other))
+                    {
+                        int ra = FindRoot(parent, i);
+                        int rb = FindRoot(parent, other);
+                        if (ra != rb)
+                        {
+                            parent[ra] = rb;
+                        }
+                    }
+                    else
+                    {
+                        nodeOwner[key] = i;
+                    }
+                }
+            }
+            var rootToCorridor = new Dictionary<int, int>();
+            var edgeCorridor = new int[obstacleEdges.Count];
+            for (int i = 0; i < obstacleEdges.Count; i++)
+            {
+                int root = FindRoot(parent, i);
+                if (!rootToCorridor.TryGetValue(root, out int corridorIndex))
+                {
+                    CollectCorridorBounds(obstacleEdges, parent, root, out float2 axis, out float uMin, out float uMax, out float length);
+                    var corridor = new CityCorridor
+                    {
+                        Id = corridors.Count,
+                        Kind = obstacleEdges[i].Kind,
+                        Axis = axis,
+                        UMin = uMin,
+                        UMax = uMax,
+                        Length = length,
+                    };
+                    corridorIndex = corridor.Id;
+                    rootToCorridor[root] = corridorIndex;
+                    corridors.Add(corridor);
+                }
+                edgeCorridor[i] = corridorIndex;
+            }
+
+            // Water runs along every grid line.
+            var horizontalRuns = new Dictionary<int, List<CityWaterRun>>();
+            foreach (CityGridLine line in zLines)
+            {
+                horizontalRuns[(int)line.Coord] = BuildWaterRuns(
+                    surface, waterDepth, maxWaterWidth, sampleStep, minX, maxX, line.Coord, true,
+                    waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical);
+            }
+            var verticalRuns = new Dictionary<int, List<CityWaterRun>>();
+            foreach (CityGridLine line in xLines)
+            {
+                verticalRuns[(int)line.Coord] = BuildWaterRuns(
+                    surface, waterDepth, maxWaterWidth, sampleStep, minZ, maxZ, line.Coord, false,
+                    waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical);
+            }
+
+            // Build grid edges, classify terrain/water, and find obstacle crossings.
+            var edges = new List<CityGridEdge>();
+            var candidates = new List<CityCrossingCandidate>();
+            for (int j = 0; j < zLines.Count; j++)
+            {
+                CityGridLine line = zLines[j];
+                List<CityWaterRun> runs = horizontalRuns[(int)line.Coord];
+                for (int i = 0; i < xLines.Count - 1; i++)
+                {
+                    float x1 = xLines[i].Coord;
+                    float x2 = xLines[i + 1].Coord;
+                    var edge = AddCityEdge(edges, candidates, x1, line.Coord, x2, line.Coord, line, runs, true,
+                        heightData, obstacleEdges, edgeCorridor, maxTerrainSlope);
+                    ClassifyEdgeAgainstObstacles(edge, candidates, obstacleEdges, edgeCorridor, x1, line.Coord, x2, line.Coord);
+                }
+            }
+            for (int i = 0; i < xLines.Count; i++)
+            {
+                CityGridLine line = xLines[i];
+                List<CityWaterRun> runs = verticalRuns[(int)line.Coord];
+                for (int j = 0; j < zLines.Count - 1; j++)
+                {
+                    float z1 = zLines[j].Coord;
+                    float z2 = zLines[j + 1].Coord;
+                    var edge = AddCityEdge(edges, candidates, line.Coord, z1, line.Coord, z2, line, runs, false,
+                        heightData, obstacleEdges, edgeCorridor, maxTerrainSlope);
+                    ClassifyEdgeAgainstObstacles(edge, candidates, obstacleEdges, edgeCorridor, line.Coord, z1, line.Coord, z2);
+                }
+            }
+
+            // Project candidate points onto their corridor axis for ~1 km binning.
+            foreach (CityCrossingCandidate candidate in candidates)
+            {
+                CityCorridor corridor = corridors[candidate.CorridorId];
+                candidate.Kind = corridor.Kind;
+                candidate.U = candidate.X * corridor.Axis.x + candidate.Z * corridor.Axis.y;
+            }
+
+            // Per-corridor selection: one crossing per crossingSpacing bin, preferring higher-class roads.
+            var candidatesByCorridor = new Dictionary<int, Dictionary<int, CityCrossingCandidate>>();
+            foreach (CityCrossingCandidate candidate in candidates)
+            {
+                CityCorridor corridor = corridors[candidate.CorridorId];
+                corridor.CandidateCount++;
+                int bin = (int)math.floor((candidate.U - corridor.UMin) / crossingSpacing);
+                if (!candidatesByCorridor.TryGetValue(candidate.CorridorId, out Dictionary<int, CityCrossingCandidate> bins))
+                {
+                    bins = new Dictionary<int, CityCrossingCandidate>();
+                    candidatesByCorridor[candidate.CorridorId] = bins;
+                }
+                if (!bins.TryGetValue(bin, out CityCrossingCandidate current))
+                {
+                    bins[bin] = candidate;
+                }
+                else
+                {
+                    float binCenter = corridor.UMin + (bin + 0.5f) * crossingSpacing;
+                    float curOffset = math.abs(current.U - binCenter);
+                    float newOffset = math.abs(candidate.U - binCenter);
+                    if (candidate.Level < current.Level || (candidate.Level == current.Level && newOffset < curOffset))
+                    {
+                        bins[bin] = candidate;
+                    }
+                }
+            }
+            var selectedRecords = new List<CityCrossingCandidate>();
+            float minSelectedGap = crossingSpacing * 0.6f;
+            foreach (KeyValuePair<int, Dictionary<int, CityCrossingCandidate>> kv in candidatesByCorridor)
+            {
+                CityCorridor corridor = corridors[kv.Key];
+                var chosenList = new List<CityCrossingCandidate>(kv.Value.Values);
+                chosenList.Sort((a, b) => a.U.CompareTo(b.U));
+                float lastU = float.MinValue;
+                foreach (CityCrossingCandidate chosen in chosenList)
+                {
+                    bool tooClose = lastU > float.MinValue && chosen.U - lastU < minSelectedGap;
+                    lastU = chosen.U;
+                    if (tooClose)
+                    {
+                        continue;
+                    }
+                    if (!edges[chosen.EdgeId].Selected)
+                    {
+                        edges[chosen.EdgeId].Selected = true;
+                        corridor.SelectedCount++;
+                        selectedRecords.Add(chosen);
+                    }
+                }
+            }
+            selectedRecords.Sort((a, b) => a.CorridorId != b.CorridorId ? a.CorridorId.CompareTo(b.CorridorId) : a.U.CompareTo(b.U));
+
+            int countSurface = 0, countTunnelCrossing = 0, countBlockedObstacle = 0, countBlockedRiver = 0, countBigWater = 0, countSteep = 0;
+            float lengthSurface = 0f, lengthTunnel = 0f;
+            foreach (CityGridEdge edge in edges)
+            {
+                float length = math.distance(new float2(edge.X1, edge.Z1), new float2(edge.X2, edge.Z2));
+                if (edge.BigWater)
+                {
+                    countBigWater++;
+                }
+                else if (edge.Steep)
+                {
+                    countSteep++;
+                }
+                else if (edge.Selected)
+                {
+                    countTunnelCrossing++;
+                    lengthTunnel += length;
+                }
+                else if (edge.HasObstacle)
+                {
+                    countBlockedObstacle++;
+                }
+                else if (edge.HasRiver)
+                {
+                    countBlockedRiver++;
+                }
+                else
+                {
+                    countSurface++;
+                    lengthSurface += length;
+                }
+            }
+
+            var corridorResults = new List<object>();
+            foreach (CityCorridor corridor in corridors)
+            {
+                if (corridor.CandidateCount == 0)
+                {
+                    continue;
+                }
+                corridorResults.Add(new
+                {
+                    id = corridor.Id,
+                    kind = corridor.Kind,
+                    length = Round3(corridor.Length),
+                    candidates = corridor.CandidateCount,
+                    selected = corridor.SelectedCount,
+                });
+            }
+            var selectedResults = new List<object>();
+            foreach (CityCrossingCandidate candidate in selectedRecords)
+            {
+                if (selectedResults.Count >= limit)
+                {
+                    break;
+                }
+                CityGridEdge edge = edges[candidate.EdgeId];
+                selectedResults.Add(new
+                {
+                    corridor = candidate.CorridorId,
+                    kind = candidate.Kind,
+                    roadClass = ClassNameOf(candidate.Level),
+                    prefab = PrefabOf(candidate.Level),
+                    x = Round3(candidate.X),
+                    z = Round3(candidate.Z),
+                    station = Round3(candidate.Station),
+                    edge = new { x1 = Round3(edge.X1), z1 = Round3(edge.Z1), x2 = Round3(edge.X2), z2 = Round3(edge.Z2) },
+                });
+            }
+
+            return BridgeResponse.Json(new
+            {
+                ok = true,
+                region = new { minX, minZ, maxX, maxZ },
+                grid = new
+                {
+                    primary,
+                    secondary,
+                    local,
+                    xLines = xLines.Count,
+                    zLines = zLines.Count,
+                    edges = edges.Count,
+                    prefabs = new { primary = "Large Road", secondary = "Medium Road", local = "Small Road" },
+                },
+                parameters = new { maxTerrainSlope, waterDepth, maxWaterWidth, crossingSpacing, sampleStep },
+                counts = new
+                {
+                    surface = countSurface,
+                    tunnelCrossing = countTunnelCrossing,
+                    blockedObstacle = countBlockedObstacle,
+                    blockedRiver = countBlockedRiver,
+                    bigWater = countBigWater,
+                    steep = countSteep,
+                },
+                lengths = new
+                {
+                    surface = Round3(lengthSurface),
+                    tunnelCrossing = Round3(lengthTunnel),
+                },
+                corridors = corridorResults,
+                selectedCrossings = selectedResults,
+                selectedCrossingTotal = selectedRecords.Count,
+                note = "planning summary only; tunnel profiles and building are the next step",
+            });
+        }
+
+        private static void EnqueueWater(
+            int index,
+            int label,
+            List<int> cells,
+            Queue<int> queue,
+            int[] labels,
+            int res,
+            WaterSurfaceData<SurfaceWater> surface,
+            float waterDepth,
+            float cell)
+        {
+            if (labels[index] != 0)
+            {
+                return;
+            }
+            float x = -7168f + (index % res + 0.5f) * cell;
+            float z = -7168f + (index / res + 0.5f) * cell;
+            if (WaterUtils.SampleDepth(ref surface, new float3(x, 0f, z)) <= waterDepth)
+            {
+                return;
+            }
+            labels[index] = label;
+            queue.Enqueue(index);
+        }
+
+        private static int FindRoot(int[] parent, int index)
+        {
+            while (parent[index] != index)
+            {
+                parent[index] = parent[parent[index]];
+                index = parent[index];
+            }
+            return index;
+        }
+
+        private static void CollectCorridorBounds(
+            List<ObstacleEdge> edges,
+            int[] parent,
+            int root,
+            out float2 axis,
+            out float uMin,
+            out float uMax,
+            out float length)
+        {
+            float sx = 0f, sz = 0f, sxx = 0f, sxz = 0f, szz = 0f;
+            int count = 0;
+            length = 0f;
+            for (int i = 0; i < edges.Count; i++)
+            {
+                if (FindRoot(parent, i) != root)
+                {
+                    continue;
+                }
+                length += edges[i].Length;
+                float3 start = edges[i].Bezier.a;
+                float3 end = edges[i].Bezier.d;
+                foreach (float3 p in new[] { start, end })
+                {
+                    sx += p.x;
+                    sz += p.z;
+                    sxx += p.x * p.x;
+                    sxz += p.x * p.z;
+                    szz += p.z * p.z;
+                    count++;
+                }
+            }
+            if (count < 2)
+            {
+                axis = new float2(1f, 0f);
+                uMin = 0f;
+                uMax = 0f;
+                return;
+            }
+            float mx = sx / count;
+            float mz = sz / count;
+            float cxx = sxx - count * mx * mx;
+            float cxz = sxz - count * mx * mz;
+            float czz = szz - count * mz * mz;
+            float angle = 0.5f * math.atan2(2f * cxz, cxx - czz);
+            axis = new float2(math.cos(angle), math.sin(angle));
+            uMin = float.MaxValue;
+            uMax = float.MinValue;
+            for (int i = 0; i < edges.Count; i++)
+            {
+                if (FindRoot(parent, i) != root)
+                {
+                    continue;
+                }
+                foreach (float3 p in new[] { edges[i].Bezier.a, edges[i].Bezier.d })
+                {
+                    float u = p.x * axis.x + p.z * axis.y;
+                    uMin = math.min(uMin, u);
+                    uMax = math.max(uMax, u);
+                }
+            }
+        }
+
+        private static List<CityWaterRun> BuildWaterRuns(
+            WaterSurfaceData<SurfaceWater> surface,
+            float waterDepth,
+            float maxWaterWidth,
+            float sampleStep,
+            float from,
+            float to,
+            float fixedCoord,
+            bool horizontal,
+            int[] waterLabels,
+            List<int> labelToComponent,
+            List<CityCorridor> corridors,
+            ref int fallbackHorizontal,
+            ref int fallbackVertical)
+        {
+            var runs = new List<CityWaterRun>();
+            int sampleCount = math.max(2, (int)math.ceil((to - from) / sampleStep) + 1);
+            float step = (to - from) / (sampleCount - 1);
+            int runStart = -1;
+            for (int i = 0; i < sampleCount; i++)
+            {
+                float s = from + i * step;
+                float x = horizontal ? s : fixedCoord;
+                float z = horizontal ? fixedCoord : s;
+                bool wet = WaterUtils.SampleDepth(ref surface, new float3(x, 0f, z)) > waterDepth;
+                if (wet && runStart < 0)
+                {
+                    runStart = i;
+                }
+                else if (!wet && runStart >= 0)
+                {
+                    AddCityWaterRun(runs, runStart, i - 1, from, step, fixedCoord, horizontal, maxWaterWidth,
+                        waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical);
+                    runStart = -1;
+                }
+            }
+            if (runStart >= 0)
+            {
+                AddCityWaterRun(runs, runStart, sampleCount - 1, from, step, fixedCoord, horizontal, maxWaterWidth,
+                    waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical);
+            }
+            return runs;
+        }
+
+        private static void AddCityWaterRun(
+            List<CityWaterRun> runs,
+            int firstIndex,
+            int lastIndex,
+            float from,
+            float step,
+            float fixedCoord,
+            bool horizontal,
+            float maxWaterWidth,
+            int[] waterLabels,
+            List<int> labelToComponent,
+            List<CityCorridor> corridors,
+            ref int fallbackHorizontal,
+            ref int fallbackVertical)
+        {
+            float start = from + firstIndex * step - step * 0.5f;
+            float end = from + lastIndex * step + step * 0.5f;
+            float mid = (start + end) * 0.5f;
+            float wx = horizontal ? mid : fixedCoord;
+            float wz = horizontal ? fixedCoord : mid;
+            float cell = 14336f / 256f;
+            int ix = (int)math.floor((wx + 7168f) / cell);
+            int iz = (int)math.floor((wz + 7168f) / cell);
+            bool isBig = false;
+            int corridorId = -1;
+            if (ix >= 0 && ix < 256 && iz >= 0 && iz < 256)
+            {
+                int label = waterLabels[iz * 256 + ix];
+                if (label > 0 && label < labelToComponent.Count)
+                {
+                    int component = labelToComponent[label];
+                    if (component >= 0)
+                    {
+                        corridorId = component;
+                    }
+                    else
+                    {
+                        isBig = true;
+                    }
+                }
+            }
+            if (!isBig && corridorId < 0)
+            {
+                // Narrow river missed by the coarse mask: keep orientation-based fallback corridor.
+                if (horizontal)
+                {
+                    if (fallbackHorizontal < 0)
+                    {
+                        fallbackHorizontal = corridors.Count;
+                        corridors.Add(new CityCorridor { Id = fallbackHorizontal, Kind = "river", Axis = new float2(0f, 1f), UMin = -7168f, UMax = 7168f, Length = 14336f });
+                    }
+                    corridorId = fallbackHorizontal;
+                }
+                else
+                {
+                    if (fallbackVertical < 0)
+                    {
+                        fallbackVertical = corridors.Count;
+                        corridors.Add(new CityCorridor { Id = fallbackVertical, Kind = "river", Axis = new float2(1f, 0f), UMin = -7168f, UMax = 7168f, Length = 14336f });
+                    }
+                    corridorId = fallbackVertical;
+                }
+            }
+            if (isBig)
+            {
+                runs.Add(new CityWaterRun { Start = start, End = end, IsBig = true, CorridorId = -1 });
+            }
+            else if (end - start <= maxWaterWidth * 4f || corridorId >= 0)
+            {
+                runs.Add(new CityWaterRun { Start = start, End = end, IsBig = false, CorridorId = corridorId });
+            }
+        }
+
+        private static CityGridEdge AddCityEdge(
+            List<CityGridEdge> edges,
+            List<CityCrossingCandidate> candidates,
+            float x1,
+            float z1,
+            float x2,
+            float z2,
+            CityGridLine line,
+            List<CityWaterRun> runs,
+            bool horizontal,
+            TerrainHeightData heightData,
+            List<ObstacleEdge> obstacleEdges,
+            int[] edgeCorridor,
+            float maxTerrainSlope)
+        {
+            var edge = new CityGridEdge
+            {
+                Id = edges.Count,
+                X1 = x1,
+                Z1 = z1,
+                X2 = x2,
+                Z2 = z2,
+                Level = line.Level,
+                ClassName = line.ClassName,
+                Prefab = line.Prefab,
+            };
+            edges.Add(edge);
+            float a = horizontal ? x1 : z1;
+            float b = horizontal ? x2 : z2;
+            float lo = math.min(a, b);
+            float hi = math.max(a, b);
+            foreach (CityWaterRun run in runs)
+            {
+                if (run.End <= lo || run.Start >= hi)
+                {
+                    continue;
+                }
+                if (run.IsBig)
+                {
+                    edge.BigWater = true;
+                }
+                else if (!edge.BigWater)
+                {
+                    edge.HasRiver = true;
+                    if (run.CorridorId >= 0)
+                    {
+                        float overlapStart = math.max(lo, run.Start);
+                        float overlapEnd = math.min(hi, run.End);
+                        float center = (overlapStart + overlapEnd) * 0.5f;
+                        candidates.Add(new CityCrossingCandidate
+                        {
+                            EdgeId = edge.Id,
+                            CorridorId = run.CorridorId,
+                            Kind = "river",
+                            U = 0f,
+                            Station = center - lo,
+                            X = horizontal ? center : x1,
+                            Z = horizontal ? z1 : center,
+                            Level = line.Level,
+                        });
+                    }
+                }
+            }
+            if (!edge.BigWater)
+            {
+                float midX = (x1 + x2) * 0.5f;
+                float midZ = (z1 + z2) * 0.5f;
+                if (TerrainSlopeAt(heightData, x1, z1) > maxTerrainSlope
+                    || TerrainSlopeAt(heightData, midX, midZ) > maxTerrainSlope
+                    || TerrainSlopeAt(heightData, x2, z2) > maxTerrainSlope)
+                {
+                    edge.Steep = true;
+                }
+            }
+            return edge;
+        }
+
+        private void ClassifyEdgeAgainstObstacles(
+            CityGridEdge edge,
+            List<CityCrossingCandidate> candidates,
+            List<ObstacleEdge> obstacleEdges,
+            int[] edgeCorridor,
+            float x1,
+            float z1,
+            float x2,
+            float z2)
+        {
+            if (edge.BigWater || edge.Steep)
+            {
+                return;
+            }
+            float2 a = new float2(x1, z1);
+            float2 routeVec = new float2(x2 - x1, z2 - z1);
+            float routeLen = math.length(routeVec);
+            if (routeLen < 1e-4f)
+            {
+                return;
+            }
+            float minX = math.min(x1, x2);
+            float maxX = math.max(x1, x2);
+            float minZ = math.min(z1, z2);
+            float maxZ = math.max(z1, z2);
+            for (int i = 0; i < obstacleEdges.Count; i++)
+            {
+                ObstacleEdge obs = obstacleEdges[i];
+                float3 oa = obs.Bezier.a;
+                float3 od = obs.Bezier.d;
+                if (math.max(oa.x, od.x) < minX - 1f || math.min(oa.x, od.x) > maxX + 1f
+                    || math.max(oa.z, od.z) < minZ - 1f || math.min(oa.z, od.z) > maxZ + 1f)
+                {
+                    continue;
+                }
+                float2 prev = oa.xz;
+                for (int k = 1; k <= 4; k++)
+                {
+                    float2 cur = MathUtils.Position(obs.Bezier, k / 4f).xz;
+                    float2 seg = cur - prev;
+                    float denom = routeVec.x * seg.y - routeVec.y * seg.x;
+                    if (math.abs(denom) > 1e-6f)
+                    {
+                        float2 delta = prev - a;
+                        float routeT = (delta.x * seg.y - delta.y * seg.x) / denom;
+                        float obsT = (delta.x * routeVec.y - delta.y * routeVec.x) / denom;
+                        if (routeT >= 0f && routeT <= 1f && obsT >= 0f && obsT <= 1f)
+                        {
+                            edge.HasObstacle = true;
+                            int corridorId = edgeCorridor[i];
+                            candidates.Add(new CityCrossingCandidate
+                            {
+                                EdgeId = edge.Id,
+                                CorridorId = corridorId,
+                                Kind = obs.Kind,
+                                U = 0f,
+                                Station = routeT * routeLen,
+                                X = a.x + routeVec.x * routeT,
+                                Z = a.y + routeVec.y * routeT,
+                                Level = edge.Level,
+                            });
+                            break;
+                        }
+                    }
+                    prev = cur;
+                }
+            }
+        }
+    }
+}

@@ -26,6 +26,8 @@ namespace CS2MCP
             public string Prefab;
             public Bezier4x3 Bezier;
             public float Length;
+            public Entity StartNode;
+            public Entity EndNode;
         }
 
         private sealed class ObstacleHit
@@ -92,12 +94,15 @@ namespace CS2MCP
                         continue;
                     }
                     Game.Net.Curve curve = EntityManager.GetComponentData<Game.Net.Curve>(entity);
+                    Game.Net.Edge edge = EntityManager.GetComponentData<Game.Net.Edge>(entity);
                     result.Add(new ObstacleEdge
                     {
                         Kind = kind,
                         Prefab = prefab.name,
                         Bezier = curve.m_Bezier,
                         Length = curve.m_Length,
+                        StartNode = edge.m_Start,
+                        EndNode = edge.m_End,
                     });
                 }
             }

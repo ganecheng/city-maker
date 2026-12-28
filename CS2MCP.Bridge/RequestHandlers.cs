@@ -103,6 +103,8 @@ namespace CS2MCP
                     return GetObstacles(request);
                 case "/plan/tunnel":
                     return PlanTunnel(request);
+                case "/plan/city":
+                    return PlanCity(request);
                 case "/city/loan":
                     return GetLoan();
                 case "/city/loan/set":

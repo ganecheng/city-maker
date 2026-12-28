@@ -439,3 +439,34 @@ C#）：
   -16.15..-14.96）；其余为 `Edge, Pavement` 敞开挖方/地面。
 - 坑：首测 `x=-880` 与旧原型 `x=-900` 仅相距 20 m，而 Medium Road 宽 24 m，两路侧向重叠，
   CS2 会把旧节点拉并/重连（路段数反而减少）；规划路线与既有平行道路要留 > 路宽 的间距。
+
+## 14. Phase 3 第一步：全图分级方格规划（2026-12-28 实测）
+
+新增只读接口 `GET /plan/city`（`CS2MCP.Bridge/RequestHandlers.CityPlan.cs`）：
+
+- 参数：`primary=500`、`secondary=250`、`local=125`（0 可关闭某级；按世界坐标整数倍生成网格线，
+  主=Large Road、次=Medium Road、支=Small Road）；可选区域 `minX/minZ/maxX/maxZ`（默认整图
+  ±7168 m）、`maxTerrainSlope=0.12`、`waterDepth=0.5`、`maxWaterWidth=180`、
+  `crossingSpacing=1000`、`sampleStep=25`、`limit`。
+- 地形/水域：沿网格线每 `sampleStep` 采水深；256×256 粗网格水体连通域按 PCA 细长度区分
+  河流（`river`，参与下穿选点）与大水域（`bigWater` 整边跳过）；边端点/中点地形坡度
+  > `maxTerrainSlope` 记为 `steep` 跳过。
+- 障碍走廊：既有 `highway/rail/powerline` 网络边按共享端点 union-find 成走廊并 PCA 投影；
+  河流连通域也是走廊（粗网格抓不到的窄河用横/纵两个 fallback 走廊）。网格边与障碍边
+  （贝塞尔 4 等分）求交得候选；每个走廊按 `crossingSpacing` 分箱每箱选 1 个（优先
+  primary > secondary > local，同箱取距箱中心近者），再按 0.6×spacing 最小间距过滤；选中边
+  记 `tunnelCrossing`，其余相交边按 `blockedObstacle` / `blockedRiver` 断开；同边被多走廊
+  选中只记一次。
+- 限制：仅规划统计，尚未为每个选中点生成隧道纵断面/坡道；未处理建筑避让；未实际建造。
+
+实测（River Valley，整张地图，默认 500/250/125）：
+
+- 耗时约 0.8–1.0 s；`xLines=zLines=115`，总边数 26220（约 3277 km 网格）。
+- counts：`surface=9819`（约 1227 km）、`tunnelCrossing=30`（3750 m）、`blockedObstacle=255`、
+  `blockedRiver=0`、`bigWater=1026`、`steep=15090`（River Valley 山多，超半数边判陡坡）；
+  六项合计 26220。
+- 走廊：highway 1（34250 m 含匝道网，candidates 258 / selected 12）、rail 1（17313 m，128 / 11）、
+  powerline 1（7546 m，57 / 7）、river 8（6 个水体 + 2 个 fallback，selected 15）；
+  `selectedCrossingTotal=45`。
+- 局部区域验证（`minX=-1150,maxX=-600,minZ=-500,maxZ=500`，76 条边）：选中的 powerline 与
+  highway 下穿点都落在 x=-1000 的 primary 线上，符合“优先主干”。
