@@ -1,0 +1,357 @@
+# city-maker 可行性调研
+
+> 调研日期：2026-12-28 · 目标游戏：Cities: Skylines II 1.7.0f1 · 仓库许可：MIT
+>
+> 目标：用 CS2 模组自动建全地图道路；道路遇到高速公路、火车轨道、输电线、河流时
+> 自动走地下隧道；道路自动连接路口。尽量复用已有可长期演进的能力。
+
+## 1. 结论
+
+**能实现，且不需要从零造轮子。** 各项能力在现有开源模组里都有已验证的实现路径：
+
+| 目标能力         | 可行性           | 关键依据                                                                                                                                   |
+| ---              | ---              | ---                                                                                                                                        |
+| 全地图批量建路   | 可行             | CS2MCP 逐段/网格建造；cs2-osm-importer 用批量 `CreationDefinition` 约 2 分钟建完西雅图 4.7 万条 way                                        |
+| 自动下穿隧道     | 可行             | CS2 原生按高程自动判定隧道（`NetCompositionHelpers.GetElevationFlags`）；CS2MCP 支持 `e1/e2` 下沉；NetworkTools 有完整的隧道分段与洞口算法 |
+| 下穿高速/铁路    | 可行             | 道路与铁路网络层不同、不互连，只要高程避让；隧道分段即普通道路网络                                                                         |
+| 下穿输电线       | 可行             | 道路可直接隧道下穿；另外游戏原生有 `High-voltage Ground Cable`（地下高压电缆）预制体，可替换架空线                                         |
+| 下穿河流         | 可行，需实机验证 | 隧道按地形（河床）判定；洞口要留在岸上；必要时可用 `TerrainSystem.ReplaceHeightmap` 改地形                                                 |
+| 自动连接路口     | 可行             | 共享节点（同位置、同高程）自动成路口；CS2MCP `cs2_connect_road` 原生吸附并切分既有路段                                                     |
+| 地形改造（可选） | 可行             | cs2-osm-importer 用 `TerrainSystem.ReplaceHeightmap` 批量下挖地形（西雅图 476 处）                                                         |
+
+推荐路线：**以 `LancerComet/cities-skylines-2-mcp`（Apache-2.0，活跃）为基座
+fork/扩展**，在游戏内 C# 侧新增「障碍索引 + 隧道规划 + 路口规划 + 批量执行」模块。
+隧道几何算法参考并复用 `lucarager/CS2-NetworkTools`（MIT）的 `TunnelRuns` /
+`TunnelMouthSystem`；`cs2-osm-importer` **无许可证，只做思路参考，不复制代码**。
+
+## 2. 逐项技术可行性
+
+### 2.1 全地图批量建路
+
+两条现有路径：
+
+1. **逐段工具管线（CS2MCP）**：`cs2_build_road` 建单段（直/弯，`e1/e2` 高程，
+   限长 4–1500 m）；`cs2_connect_road` 端点吸附到既有路口或切分既有路段；
+   `cs2_build_grid` 用后台任务整片建网格（主/次/支路、排除圈、跳过已有道路、
+   跨水 `water=bridge` 生成坡道-桥-坡道）。走游戏原生 `ToolBaseSystem` 校验与
+   结算，直接生效于存档，但逐段执行较慢。
+2. **批量 course 定义（cs2-osm-importer 思路）**：直接向 ECS 写入
+   `CreationDefinition + NetCourse`（`Flags = Permanent`），每段一个 course，
+   共享端点同坐标同高程，游戏异步应用。全西雅图（约 4.7 万 way、约 20 万条定义）
+   约 2 分钟建完。**注意**：该仓库没有 LICENSE（issue #6 有人询问，作者未明确
+   授权），只能按思路自行实现。
+
+推荐：新建整图路网时用批量 course 定义；补连、改线、吸附既有路网时走 CS2MCP
+的原生工具管线。
+
+### 2.2 自动下穿隧道
+
+CS2 没有单独的「隧道预制体」：同一条道路网络按
+`NetGeometryData.m_ElevationLimit` 与边/节点高程，经
+`NetCompositionHelpers.GetElevationFlags` 判定为地面、高架或隧道
+（`CompositionFlags.General.Tunnel`）。
+
+从 `CS2-NetworkTools` 的测试与算法注释可确认的规则（道路
+`m_ElevationLimit = 4 m` 为例）：
+
+- 一条边的起点、中点、终点都要在地下足够深：整个路宽有约 `3 × limit`
+  （约 12 m）覆土才成隧道；
+- 覆土不足会变成**敞开挖方（open cut）**；覆土过多时游戏会在洞口前自动挖坑；
+- 隧道洞口要求整个路宽覆土足够且端墙平齐，否则洞口侧会露缝；
+- 隧道需要与地形覆土匹配，因此规划时要用真实地形高度（可用 `cs2_terrain` 的
+  heightmap）。
+
+现有实现能力：
+
+- CS2MCP `cs2_build_road` / `cs2_connect_road` 已支持 `e1/e2` 相对地形的高程
+  （限制 -30..+60 m），下沉路已实测可成隧道；但**没有自动的「遇到障碍 → 下坡
+  → 隧道 → 上坡」规划**。
+- CS2-NetworkTools（MIT）的 `TunnelRuns.Split` 已实现：沿曲线采样地形，切出
+  地面 / 敞开挖方 / 隧道段，按 `3 × limit` 与洞宽算洞口位置；
+  `NT_TunnelMouthSystem` 把洞口不合格的边降级为敞开挖方。该模块（含单元测试
+  与游戏内测试）可直接适配到 city-maker 的规划器。
+- cs2-osm-importer 用 `BaseElevationOffsetMeters`（默认隧道 -10 m、`layer`
+  步进 10 m）批量定义，证明负高程 course 在游戏里确实能生成隧道。
+
+待验证：游戏 1.7.0f1 上各道路/铁路预制体的 `m_ElevationLimit` 实际值，隧道在
+城内的行车寻路与造价。
+
+### 2.3 高速公路与火车轨道
+
+- 高速、铁路、道路属于不同 `NetData` 网络层，不会误连；只需从路网上查询既有
+  边，沿新路中心线找交点，在交点两侧留出净空并按 2.2 下穿即可。
+- 高速公路有自己的桥墩/高架，若高速本身是地面/高架，隧道下穿同样成立；需避免
+  隧道洞口开在既有道路或建筑下面（洞口挖方会破坏其上物体）。
+- cs2-osm-importer 的互通做法可借鉴：跨路净空 8.5 m、跨步道 4.5 m；无法抬高时
+  让下方道路下凹。
+
+### 2.4 输电线
+
+- 首查结论：**CS2 原生有地下高压电缆预制体**。游戏 `Locale.cok` 中存在
+  `High-voltage Ground Cable`，cs2-osm-importer 按 OSM 的 `power=cable` 直接
+  建造该预制体并实测通过。因此两种做法都可行：
+  1. 道路按普通障碍处理，直接从输电线下隧道穿过（推荐，无需改动既有输电线）；
+  2. 需要路面通行时，把冲突段架空线替换为 `High-voltage Ground Cable`
+     （或新建电缆）。
+- 输电线在 ECS 中同样是 `Edge`/`Node`，可用 `cs2_road_graph?nets=all`
+  （MCP 侧）或直接查 `NetData` 预制体名（`High-voltage Line`）定位，无需额外
+  接口。
+
+### 2.5 河流
+
+- 隧道判定用的是地形高度（heightmap），河流对应的是河床地形；只要隧道在**河床
+  以下**满足 `3 × m_ElevationLimit` 覆土，并且洞口/坡道留在岸上，理论上可下穿。
+- 关键约束：河床比岸低，隧道埋深要按河床算，坡道长度会明显变长（例如河床比岸
+  低 8 m、再留 12 m 覆土，则比岸低 20 m，按 8% 坡度单侧坡道约 250 m）。陡坡
+  需按预制体限坡校验。
+- 若局部地形不满足或洞口位置被挡，可选用：地形下挖
+  （`TerrainSystem.ReplaceHeightmap`，见 2.7）、或退化方案上跨桥梁（CS2MCP
+  `cs2_build_grid` 已有坡道-桥-坡道模板）。
+- 这项是唯一需要重点实机验证的场景（包括水体模拟是否影响隧道、隧道行车是否
+  正常）。
+
+### 2.6 自动连接路口
+
+- **新路网内部**：规划阶段先把路网平面化——所有交点都是图顶点、各边共享端点，
+  且共享点坐标与高程严格一致（cs2-osm-importer 的经验：同点同高程才稳定成路口；
+  同层无共享点的交叉会被游戏直接画穿而不成路口）。批量提交后游戏自动生成路口。
+- **与既有路网连接**：用 CS2MCP `cs2_connect_road`（`snap` 吸附最近路口，或
+  落在路段中间自动切分成路口），这是纯原生工具管线行为；新路要用同一预制体
+  家族与兼容层才能连。
+- 现状限制（CS2MCP 已知）：匝道/支路只能连在节点或切分点上，不支持路段中段
+  平滑汇入；对自动路口规划来说按「先切分、再连接」即可绕过。
+- 完工后可查 `cs2_road_graph`（节点连接数）验证连通性，失败段用
+  `cs2_connect_road` 补连。
+
+### 2.7 地形改造（可选增强）
+
+- cs2-osm-importer 的 `OsmImportSystem.Trenches.cs` 是已验证范例：读取
+  `TerrainSystem.heightmap`（GPU 回读为 `ushort` 数组），按需修改后构造
+  `R16_UNorm` 的 `Texture2D` 调 `TerrainSystem.ReplaceHeightmap`，等待若干帧后
+  重新 `GetHeightData(true)` 刷新缓存。用于桥下挖沟（西雅图 476 处）。
+- 对本项目用途：隧道口/敞开挖方预处理、桥下净空、特殊河岸地形。注意该仓库
+  无许可证，只能按公开 API 自行实现。
+- CS2 自身在铺隧道时也会做洞口开挖，一般不必手工动地形。
+
+## 3. 可复用生态与许可
+
+| 项目                                                                               | 许可           | 活跃度（2026-12-28）                               | 定位与复用方式                                                                                                                                                                                      |
+| ---                                                                                | ---            | ---                                                | ---                                                                                                                                                                                                 |
+| `LancerComet/cities-skylines-2-mcp`                                                | Apache-2.0     | 62★ / 24 fork，最新提交 2026-12-27                 | **首选基座**。游戏内 C# bridge + TS MCP 服务端（83 工具），原生工具管线建路、网格任务、地形/水/路网读取齐全。Fork 后补隧道与全图规划，尽量向上游回馈通用能力（上游 issue #10 正讨论预览/撤销/轨交） |
+| `lucarager/CS2-NetworkTools`                                                       | MIT            | 最新提交 2026-12-18，Early Access                  | **隧道算法复用**。`TunnelRuns` / `TunnelMouthSystem` 处理隧道分段、洞口、敞开挖方；含 NUnit 与游戏内测试。MIT 可移植，保留版权声明                                                                  |
+| `Aplle08/CS2MCP-Enhanced`                                                          | Apache-2.0     | 0.9.0-preview.1（未过实机建造测试）                | 可选。道路坡度/曲率 guard、施工前后验证、本地路网计划控制器（`road-controller.ps1`）；后续按需借鉴，不作主依赖                                                                                      |
+| `digiphreniac/cs2-osm-importer`                                                    | **无 LICENSE** | 最新提交 2026-11-28；issue #12 报 1.7.0f1 启动卡死 | **只做参考，禁止复制代码**。思路价值：批量 course 建整图、高差/跨线处理、地形下挖、地下电缆、同层交叉补节点。可考虑联系作者授权或等其补 LICENSE                                                     |
+| `qnssl/cs2-planner`                                                                | 未核查         | 0★                                                 | 纯规划器（6 种城市路网生成器），可参考路网生成算法，非 CS2 运行时模组                                                                                                                               |
+| `linziqi967-cmd/cities-skylines2-planner`、`2497436958-code/skylines-city-builder` | 未核查         | 中文生态                                           | 基于 CS2MCP 的自动建城/规划案例，可参考编排方式                                                                                                                                                     |
+
+复用原则：优先 fork 活跃且许可宽松的 CS2MCP；隧道这类「点状能力」适配 MIT 的
+NetworkTools；无许可证的 OSM 导入器只当文档看。
+
+## 4. 推荐架构
+
+在 CS2MCP 的 C# bridge 内新增（TS MCP 服务端可按需加工具壳，核心逻辑放游戏内
+C#）：
+
+```
+既有（CS2MCP）
+  BridgeRoadToolSystem / BridgeGridBuilderSystem / BridgeToolSystem
+  RequestHandlers（road/connect/grid/terrain/road-graph ...）
+新增（city-maker）
+  ObstacleIndexSystem    障碍空间索引：高速、铁路、输电线、水体、建筑
+  RoadPlanner            全图路网生成 + 平面化路口 + 坡道/隧道段规划
+  TunnelPlanner          按高度采样与 m_ElevationLimit 生成 地面→坡道→隧道→坡道→地面
+  BatchCourseBuilder     批量 CreationDefinition + NetCourse（新路网）
+  PlanVerifier           完工后查路网连通性、缺段、补连（用 connect 管线）
+  TerrainEditor（可选）  heightmap 读写与洞口/净空处理
+  Trigger/UI             按钮或新城市启动时触发，参数可配置
+```
+
+数据流：读地形/水体/既有路网 → 生成平面化路网图 → 对每条边找障碍交点 → 合并
+冲突区间、为每个区间算下穿纵断面（坡道 + 隧道）→ 批量提交（新路网）或用原生
+工具管线（接既有路网）→ 校验并修复。
+
+隧道纵断面要点（TunnelPlanner）：
+
+- 对每条候选道路按约 2–4 m 采样地形与障碍；
+- 读取该道路预制体的 `NetGeometryData.m_ElevationLimit` 与 `m_DefaultWidth`；
+- 隧道段底高程按「隧道段内最低地形（含河床）− 3×limit − 余量」定（即保证覆土
+  不小于 3×limit）；洞口放在岸/陆地上，两侧坡道按最大允许坡度反推长度，并与
+  相邻冲突区间合并；
+- 洞口/坡道不得压到被穿越对象或建筑；与 `TunnelRuns` 的洞口修正算法对齐；
+- 执行时按段提交带绝对/相对高程的 course，由游戏判定并生成隧道 composition。
+
+既有对象利用：
+
+- 检测：`cs2_terrain`（heightmap + waterDepth）、
+  `cs2_road_graph?nets=all&query=...`（Highway / Train Track /
+  High-voltage Line）、`cs2_find_prefabs category=net`；
+- 新建/接续：`cs2_build_road`、`cs2_connect_road`、`cs2_build_grid`；
+- 回读验证：`cs2_list_roads` / `cs2_road_graph` / `cs2_tool_status` / 截图。
+
+## 5. 实施路线
+
+| 阶段     | 内容                                                                                | 验收                             |
+| ---      | ---                                                                                 | ---                              |
+| 0 环境   | 安装 .NET SDK 8（本机只有运行时，无 SDK）；构建并加载 CS2MCP；确认 1.7.0f1 可用     | `cs2_ping` 正常，能建一段路      |
+| 1 单隧道 | 在 CS2MCP 内做「越过某段高速/河流的隧道」原型：用 `TunnelRuns` 思路切坡道/隧道/洞口 | 游戏内出现隧道且车辆可通行       |
+| 2 规划器 | ObstacleIndex + TunnelPlanner：自动识别高速/铁路/输电线/河流并生成下穿纵断面        | 给定起终点自动规划出带隧道的道路 |
+| 3 全图   | RoadPlanner 生成全图路网并平面化路口；批量提交 + 验证补连                           | 整图路网连通，路口成网           |
+| 4 收尾   | 地形编辑、参数配置/UI、测试与回归；向上游回馈通用隧道/地形能力                      | 可重复、可取消、可验证           |
+
+## 6. 风险与待验证清单
+
+1. **隧道阈值**：`m_ElevationLimit` 各预制体不同（道路约 4 m，3 倍约 12 m）；
+   需运行时读取并在 1.7.0f1 实测不同预制体的隧道判定与洞口表现。
+2. **河流下穿**：河床地形导致埋深与坡道很长；洞口不能落水；水体模拟是否影响
+   隧道未知，需实机验证。
+3. **自动挖方副作用**：洞口/敞开挖方会改动地形，可能影响既有道路、建筑、管线；
+   规划时需避让。
+4. **造价**：CS2MCP 走游戏结算，会扣城市资金；全图建造需考虑资金、或提供
+   「地图编辑器/沙盒」模式。
+5. **性能与稳定性**：全图数万段需分批异步提交并做 watchdog；避免单帧卡顿；
+   注意 1.7.0f1 兼容（OSM 导入器已在该版本出问题）。
+6. **许可**：OSM 导入器无许可证不可抄代码；CS2MCP（Apache-2.0）与
+   NetworkTools（MIT）复用时保留 LICENSE/NOTICE 与版权声明。
+7. **上游演进**：跟随 CS2MCP 活跃主线，把通用能力（隧道、地形、预览）优先做成
+   上游可接收的补丁，降低长期分叉成本。
+
+## 7. 本机环境速览（2026-12-28 实测）
+
+- CS2 已安装：`C:\Program Files (x86)\Steam\steamapps\common\Cities Skylines II`，
+  存档版本 `1.7.0f1 (1452.d68f)`；本地 Mod 目前只有 `Placemaker`。
+- .NET：`D:\DevTools\dotnet-sdk\dotnet.exe` 有 SDK 9.0.321 / 10.0.405；PATH 上的
+  `C:\Program Files\dotnet\dotnet.exe` 只有运行时（8/9/10），直接敲 `dotnet` 找
+  不到 SDK。无 VS/Rider、无 .NET Framework 4.8 targeting pack（NuGet 参考程序集
+  包已缓存，构建时可恢复）。
+- Node v26.15.1 / npm 11.21.3（npm 源为华为云镜像，可连通）；Python 3.13.9；
+  Git 2.56.1；winget 1.30.320；`D:\DevTools\ilspy\ilspycmd.cmd`（11.3）可反编译。
+- 官方 Modding 工具链未安装：无 `CSII_TOOLPATH` 等环境变量、无 `.cache\Modding`、
+  无 Unity Editor 2022.3.7f1；但游戏自带 `.ModdingToolchain` 资源目录（Mod.props、
+  Mod.targets、ModPostProcessor、ModPublisher、C#/UI 模板等）。
+- 实测通过：CS2MCP 的 C# bridge 用 SDK 9 构建成功（约 6 秒，`-p:SkipDeploy=true`
+  不部署）；CS2MCP `mcp-server` 的 npm install + tsc 构建通过；官方 UI 模板在
+  Node 26 下 npm install + webpack 构建通过（需设置 `CSII_USERDATAPATH`）。
+- 项目当前已有 `docs/research.md`，尚无可执行代码。
+
+## 8. 主要参考（本地浅克隆位于 `.qwen/tmp/`，已忽略）
+
+- CS2MCP：`CS2MCP.Bridge/RequestHandlers.{Build,Roads,Grid,Vehicles}.cs`、
+  `BridgeRoadToolSystem.cs`、`BridgeGridBuilderSystem.cs`、`README.md`
+- NetworkTools：`NetworkTools.Mod/Systems/Tools/Utils/TunnelRuns.cs`、
+  `Tunnel/TunnelMouthSystem.cs`、`NetworkTools.Tests/Tunnel/TunnelRunsTests.cs`
+- cs2-osm-importer：`OsmImportSystem.cs`（`CreateNetCourseDefinition` 等）、
+  `OsmImportSystem.Trenches.cs`、`OsmImportSystem.Utilities.cs`、`OsmParser.cs`、
+  `OsmParser.Crossings.cs`、`README.md`
+
+## 9. 需求对齐（2026-12-28，已全部对齐）
+
+### 9.1 已确认
+
+| 决策点         | 结论                                                                                                                               |
+| ---            | ---                                                                                                                                |
+| 使用形态       | 游戏内实时城市；无限资金、解锁全部；进入游戏后左上角模组按钮打开功能面板                                                           |
+| 路网来源       | 程序化生成全图路网（分级方格：主干/次干/支路）；外部规划 JSON 作调试入口；OSM 导入后置                                             |
+| 全图路网密度   | 全铺：主干 500 m / 次干 250 m / 支路 125 m，覆盖整张 14.3 km 见方（粗估约 2.6 万段、5800 km；接受耗时与性能风险）                  |
+| 障碍来源       | v1 只处理存档/地图已有的高速、铁路、输电线；不自动生成这些设施                                                                     |
+| 遇障碍下穿     | 高速/铁路/输电线只隧道，河流优先隧道、不可行改桥；每个障碍沿走向约每 1 km 自动选一个下穿点（优先主干道），其余道路遇障碍断开并记录 |
+| 输电线处理     | 道路隧道下穿，不动既有输电线                                                                                                       |
+| 大水域与陡坡   | 湖泊/海绕行或断开；陡坡断开不建；路网只铺陆地，大水面不跨                                                                          |
+| 既有路网衔接   | 遇既有普通道路自动平交接入；高速不接（不建互通）；新路网自成体系                                                                   |
+| 改动权限       | 默认零破坏：不拆建筑/既有道路、不改地形；允许铺路时自动清除挡路树木；受阻则绕行或跳过并报告                                        |
+| 无限资金/解锁  | 模组进入城市后自动开启：全地块 + 全里程碑/预制体 + 无限资金                                                                        |
+| 建设内容       | 只建道路（含隧道、路口），不分区、不建建筑                                                                                         |
+| 面板与生成行为 | 左上角按钮打开面板：开始/停止/重新生成（先清掉模组上次建的路）+ 进度/报告；生成时自动暂停、完成后恢复                              |
+| 资金与范围     | 整张地图（14.3 km 见方），全免费                                                                                                   |
+| 路口能力       | 普通道路平交，先切分后连接；复杂高速互通/中段平滑汇入留后续                                                                        |
+| 实机验证       | 用户已授权由我启动 CS2 进行测试                                                                                                    |
+
+### 9.2 默认约定
+
+- 界面简体中文，模组名 CityMaker，左上角按钮打开面板。
+- 道路预制体：主干 Medium/Large Road、次干 Medium Road、支路 Small Road；
+  不生成高速。
+- 「重新生成」只清模组记录在案的道路，用户手动改动的内容不动。
+- 实机测试先用带河流的新开地图存档；测试中会临时生成高速/铁路/输电线样例来
+  验证下穿（不改变「只处理已有设施」的定位）。
+
+### 9.3 待实机验证（无需决策）
+
+各预制体 `m_ElevationLimit`、河流下穿与坡道长度、1.7.0f1 与 CS2MCP 兼容性、
+作弊开关能否中途切换、全图建造性能。
+
+### 9.4 风险提示
+
+密度 A 的规模风险：约 2.6 万段 / 5800 km；若实机确认超出 1.7.0f1 的承受能力
+（卡顿、生成过久、崩溃），会带回实测数据再对齐降档或分块策略。
+
+## 10. 工具链与本机满足情况（2026-12-28 实测）
+
+### 10.1 两条构建路线
+
+| 路线                    | 需要什么                                                                                                                                                                                                                  | 本机                                                                           | 适用                                                                           |
+| ---                     | ---                                                                                                                                                                                                                       | ---                                                                            | ---                                                                            |
+| 轻量路线（CS2MCP 方式） | .NET SDK 8+、Node 18+；csproj 直接引用 `Cities2_Data\Managed` 的 DLL，`net472` + C# 9，`Microsoft.NETFramework.ReferenceAssemblies` NuGet 包；手工构建 UI（webpack）并部署到 Mods                                         | **已满足**（SDK 9/10 在 `D:\DevTools\dotnet-sdk`，Node 26；已实测 build 通过） | 当前采用；不依赖官方工具链，但用不了 SystemAPI/Burst 源生成器                  |
+| 官方 Modding Toolchain  | 游戏 Options > Modding 安装：Unity 2022.3.7f1（需 Unity 账号/许可）、Unity Mods Project、.NET SDK 8、Node 20.11、模板；设置 `CSII_TOOLPATH` 等环境变量；`net48` + 源生成器 + ModPostProcessor；IDE 建议 VS2022 17.8/Rider | **未满足**（未安装、无 Unity、无 VS/Rider、无环境变量）                        | 需要 Burst/SystemAPI 源生成器、多平台 native DLL、或发布到 Paradox Mods 时再装 |
+
+### 10.2 关键路径与环境变量
+
+- 游戏 Managed DLL：`...\Cities Skylines II\Cities2_Data\Managed`（CS2MCP 的
+  `GamePath` 自动探测，也可用 `-p:GamePath=...` 或 `CS2_PATH` 指定）。
+- 本地 Mod 部署：`C:\Users\Gane\AppData\LocalLow\Colossal Order\Cities Skylines II\Mods\<模组名>`；
+  禁用可把文件夹改名为 `.模组名`。
+- 游戏自带工具链资源：`...\Cities2_Data\Content\Game\.ModdingToolchain\`（含
+  `Mod.props`/`Mod.targets`、`ModPostProcessor`、`ModPublisher`、
+  `ColossalOrder.ModTemplate.1.0.0.nupkg`、`npx-create-csii-ui-mod` 模板、
+  `UnityModsProject.zip`）。
+- 官方工具链环境变量（安装后由模板设置）：`CSII_INSTALLATIONPATH`、
+  `CSII_USERDATAPATH`（默认 `C:\Users\Gane\AppData\LocalLow\Colossal Order\Cities Skylines II`）、
+  `CSII_TOOLPATH`（默认 `<USERDATAPATH>\.cache\Modding`）、`CSII_LOCALMODSPATH`、
+  `CSII_MANAGEDPATH`、`CSII_MODPOSTPROCESSORPATH`、`CSII_MODPUBLISHERPATH` 等。
+  UI 的 `webpack.config.js` 强依赖 `CSII_USERDATAPATH`，未装官方工具链时要手动设置。
+- 日志：`C:\Users\Gane\AppData\LocalLow\Colossal Order\Cities Skylines II\Player.log`
+  与 `Logs\`。
+
+### 10.3 最佳实践（建议）
+
+1. **先走轻量路线**：以 CS2MCP 的 csproj 为基座，不引入官方 `Mod.props`/`Mod.targets`；
+   新代码按 CS2MCP 风格写（不依赖 `SystemAPI`/Burst 源生成器）。构建时显式用
+   `D:\DevTools\dotnet-sdk\dotnet.exe`，或把该目录加进 PATH。
+2. **UI 单独构建**：用游戏自带的 `npx-create-csii-ui-mod` 模板（React 18 + TS +
+   webpack），配置 `mod.json` 的 id/author/version；`npm run build` 输出到
+   `<CSII_USERDATAPATH>\Mods\<id>`；UI 与 C# 用 `Colossal.UI.Binding` 绑定。
+   本机 Node 26 已实测可用；若遇旧 webpack 兼容问题可装 Node 20 便携版。
+3. **部署与调试**：`dotnet build` 自动部署到 LocalLow Mods（CS2MCP 复制 DLL/PDB）；
+   用 `Player.log` 查加载错误；需要时加 `--developerMode` 启动游戏、`--uiDeveloperMode`
+   开 UI 调试器（localhost:9444）并配 `npm run dev` 热更新。
+4. **发布/高级特性**：需要发布到 Paradox Mods、或使用 Burst/SystemAPI 源生成器时，
+   再在游戏 Options > Modding 安装官方工具链（需 Unity 2022.3.7f1 与账号许可），
+   补齐 VS2022/Rider；`ModPostProcessor` 还会生成多平台 native DLL。
+5. **契约与兼容**：不提交游戏 DLL；csproj 直接引用安装目录（`Private=false`）；
+   记录并实测游戏版本（1.7.0f1）；CS2MCP 用了私有反射，游戏更新后需回归。
+6. **依赖与许可**：NuGet 恢复可用（本机缓存已有参考程序集包，源可达）；保留
+   CS2MCP Apache-2.0 NOTICE 与 NetworkTools MIT 声明。
+
+### 10.4 实机启动方式（参考 `D:\GitHub\placemaker\tools\suite\Launch.ps1`）
+
+- **不要**直接裸启动 `Cities2.exe`：缺 `SteamAppId`/`SteamGameId` 时 `SceneFlow` 报
+  `A platform service integration failed to initialize`，随后 `GameManager.Update`
+  抛 `NullReferenceException` 退出。
+- **也不要**走 `steam://rungameid/949230`：Steam 会弹启动选项对话框并经 Paradox
+  Launcher（`dowser.exe`）启动，自动化麻烦且要人工点按钮。
+- 正确做法（与 Placemaker 套件一致）：Steam 保持运行，直接用
+  `ProcessStartInfo`（`UseShellExecute=false`）启动
+  `C:\Program Files (x86)\Steam\steamapps\common\Cities Skylines II\Cities2.exe`，
+  设置环境变量 `SteamAppId=949230`、`SteamGameId=949230`，命令行加
+  `-disableModding -disableCodeModding- -noSplash -screen-fullscreen 0 -screen-width 1600 -screen-height 900`
+  （只加载本地 `Mods` 目录中的模组；`-disableCodeModding-` 末尾的 `-` 是故意的）。
+  已封装为 `scripts/launch-game.ps1`。
+- 启动后约 1 分钟内桥接就绪：`GET http://127.0.0.1:8642/ping` 返回
+  `{"ok":true,"mod":"CityMaker","version":"0.1.0",...}`；菜单态 `gameMode=MainMenu`，
+  用 `POST /game/new?mapId=...&cityName=...&theme=...` 新开城市，轮询 `/state`
+  到 `cityLoaded=true` 即可用 `/build/road` 等接口。
+- 注意：CS2MCP 的 `/game/new` 当前强制关闭 `unlimitedMoney`/`unlockAll`/
+  `unlockMapTiles` 三个作弊项，且 milestone 锁住的预制体（如 Large Road）需要
+  `force=true` 或后续由 CityMaker 的自动解锁功能处理。
+- 实机验收（2026-12-28）：CityMaker 0.1.0 成功加载；`/game/new` 在 River Valley
+  新建 `CityMakerTest`；截图左上角出现 `CM` 按钮（`GameTopLeft` 注入生效）；
+  `POST /build/road` 建出 100 m `Small Road`，`/city/roads` 可查回。

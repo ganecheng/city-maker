@@ -1,0 +1,36 @@
+.button {
+  pointer-events: auto;
+  width: 44rem;
+  height: 44rem;
+  margin: 8rem;
+  border-radius: 8rem;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: rgba(20, 32, 44, 0.92);
+  color: #ffffff;
+  font-size: 16rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.panel {
+  position: absolute;
+  top: 60rem;
+  left: 8rem;
+  width: 320rem;
+  padding: 16rem;
+  border-radius: 8rem;
+  background: rgba(18, 28, 38, 0.95);
+  color: #ffffff;
+  pointer-events: auto;
+}
+
+.title {
+  font-size: 18rem;
+  font-weight: 700;
+  margin-bottom: 8rem;
+}
+
+.hint {
+  font-size: 13rem;
+  opacity: 0.8;
+}

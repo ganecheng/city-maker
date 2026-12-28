@@ -1,0 +1,21 @@
+# local environment
+/.idea/
+/.qwen/
+/.vs/
+*.user
+
+# .NET build output
+**/bin/
+**/obj/
+*.binlog
+
+# Node / UI build output
+**/node_modules/
+**/dist/
+*.tsbuildinfo
+
+# env and logs
+.env
+.env.*
+!.env.example
+*.log

@@ -1,0 +1,22 @@
+# NOTICE
+
+city-maker is licensed under the MIT License (see `LICENSE`).
+
+## CS2MCP
+
+`CS2MCP.Bridge/` and `mcp-server/` are derived from
+[CS2MCP](https://github.com/LancerComet/cities-skylines-2-mcp)
+(Copyright LancerComet and contributors), licensed under the Apache License,
+Version 2.0. The full license text is in `LICENSE-CS2MCP`.
+
+`CS2MCP.Bridge/CreateDefinitions.cs` is ported from
+[LineTool-CS2](https://github.com/algernon-A/LineTool-CS2) (Apache-2.0,
+copyright algernon) and contains portions derived from decompiled game code,
+subject to the Paradox Interactive User Agreement.
+
+## CS2-NetworkTools
+
+Tunnel and tunnel-mouth planning is adapted from
+[CS2-NetworkTools](https://github.com/lucarager/CS2-NetworkTools)
+(MIT License, Copyright (c) 2025 Luca Rager). The MIT license text is
+retained alongside adapted files.
