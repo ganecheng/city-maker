@@ -53,6 +53,7 @@ Paradox Launcher 在跑时直接拒绝，不碰用户会话。退出后日志留
 ## 文档
 
 - 设计、技术可行性与已确认需求：`docs/research.md`
+- 后续待办与优先级路线图：`docs/roadmap.md`
 - MCP 工具说明（继承自 CS2MCP）：`README-CS2MCP.md`
 
 ## 许可与致谢
