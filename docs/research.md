@@ -496,3 +496,22 @@ C#）：
   `ExceedsCityLimits` 拒绝（x=-1000 在测试存档 9 个已拥有地块之外，测试存档未解锁全部）。
   这与预期一致：批量建造前需先实现“自动解锁全部/无限资金”。Phase 2 已在已拥有区域
   （x=-840）验证过同套隧道段可建成 tunnel 截面。
+
+## 16. Phase 3 第三步：自动解锁全部 + 无限资金（2026-12-28 实测）
+
+- 新增 `CS2MCP.Bridge/CityMakerCheatSystem.cs`（Mod.cs 注册到 UIUpdate）：进入城市后自动执行：
+  - 遍历带 `Locked`（排除 `MilestoneData`）的预制体，`SetComponentEnabled<Locked>(false)`；
+  - 调用 `MilestoneSystem.UnlockAllMilestones()` 解锁里程碑并发放其奖励；
+  - 收集 `MapTile + Native` 的未拥有地块，调用 `MapTilePurchaseSystem.UnlockMapTiles()`，
+    并把地块交给 `BridgeMapTileRefreshSystem` 在下个 ToolUpdate 重标 `Updated` 重绘边界；
+  - 读 `Game.City.PlayerMoney` 设 `m_Unlimited = true`（游戏原生无限资金，显示 2,000,000,000）；
+    之后每 120 帧复查一次保持 unlimited。失败自动重试并写日志。
+- 实测（River Valley 新档 `CheatTest`，`/game/new` 强制 cheats=false 开局）：
+  - `/city/tiles`：`ownedTiles=529/529`；`/city/overview`：`money=2000000000`；
+    `/prefabs` Large Road / Medium Road 均 `locked=false`；
+  - `CityMaker.log`：`auto cheats applied: 1093 prefabs unlocked, milestones unlocked,
+    520 map tiles unlocked, money 6250000 -> unlimited=True`（加载后重复执行一次无害）。
+  - 全图规划走廊实建：CheatTest 中 x=-1000 局部规划（Large Road，5 段）全部 `built=true`；
+    `/city/roads` 显示 2 段 `Edge, Tunnel, Pavement`、`tunnel=true`（z -117..-79 与 -79..99，
+    elevation 约 -14.4..-13.5 与 -15.6..-14.8），其余为地面/敞开挖方。自动解锁 + 隧道走廊
+    端到端闭环通过。
