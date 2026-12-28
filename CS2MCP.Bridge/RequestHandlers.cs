@@ -99,6 +99,10 @@ namespace CS2MCP
                     return ListBuildings(request);
                 case "/city/roads":
                     return ListRoads(request);
+                case "/city/obstacles":
+                    return GetObstacles(request);
+                case "/plan/tunnel":
+                    return PlanTunnel(request);
                 case "/city/loan":
                     return GetLoan();
                 case "/city/loan/set":

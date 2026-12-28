@@ -409,3 +409,33 @@ C#）：
   `.qwen/dev-run/last-exit/`。
 - 可继续借鉴但暂未做：`SuiteLook`（固定正午光照/无天气/无图标/无路名）、`SuiteShots`
   （相机实测修正、稳定门控与像素差截图）、`GameQueue`（多 Agent 单游戏排队）。
+
+## 13. Phase 2 实机验证（自动隧道规划器，2026-12-28）
+
+新增只读接口（`CS2MCP.Bridge/RequestHandlers.Tunnel.cs`）：
+
+- `GET /city/obstacles?x=&z=&radius=&limit=&kind=`：按 prefab 名识别既有网络障碍：
+  `highway`（含 Highway）、`rail`（含 Train Track）、`powerline`（含 voltage Line / Power Line），
+  返回每条边的起止坐标与长度。
+- `GET /plan/tunnel?prefab=&x1=&z1=&x2=&z2=[&maxGrade=&margin=&portalMargin=&mergeGap=&waterDepth=]`：
+  沿直线路径规划纵断面。每 4 m 采样地形高度并用 `WaterUtils.SampleDepth` 找水深 >0.5 m 的
+  `river` 区间；障碍边贝塞尔 10 等分求与路径的交点；按 `mergeGap` 合并障碍；
+  `portalMargin = max(20, 1.5×宽+10)`（Medium Road 24 m 宽 → 46 m）；
+  `requiredDepth = 3×m_ElevationLimit + margin`（3×4+2=14 m）；
+  `tunnelY = 隧道区间内最低地形 − requiredDepth`；坡道从洞口向两端按地形扫描到平均坡度
+  ≤ `maxGrade`（默认 `min(m_MaxSlopeSteepness, 0.10)`，Medium Road 为 0.10）；输出按顺序的
+  `surface / rampDown / tunnel / rampUp / surface` 段，`e1/e2` 是相对端点地形的高程，供
+  `POST /build/road/connect` 按顺序吸附建造。限制：单次路径 ≤1500 m；坡道重叠的隧道区间会合并重算。
+
+实机闭环（存档 `CityMakerTunnelAuto`，River Valley，Medium Road，`x=-840, z=-300→420`）：
+
+- 规划识别 2 处高速（z=11.078、29.175，按 320 m 合并间隙并为 1 个区）：rampStart 51.078、
+  tunnelStart 265.078、tunnelEnd 375.175、rampEnd 491.175、tunnelY 480.231（minGround 494.231）。
+  5 段：surface 51.1 m / rampDown 214 m / tunnel 110.1 m / rampUp 116 m / surface 228.8 m。
+- 逐段 `/build/road/connect` 全部 `built=true`；游戏按坡度/段长自动拆段后形成
+  z=-300→-200.9→-92.9→-34.9→75.2→155.2→307.2→420 的连续节点链（内部节点 2 路相连，两端 1 路）。
+- 其中 `(-840,-92.9)→(-840,-34.9)` 与 `(-840,-34.9)→(-840,75.2)` 两段
+  `composition="Edge, Tunnel, Pavement"`、`tunnel=true`（elevation 约 -14.7..-14.2 与
+  -16.15..-14.96）；其余为 `Edge, Pavement` 敞开挖方/地面。
+- 坑：首测 `x=-880` 与旧原型 `x=-900` 仅相距 20 m，而 Medium Road 宽 24 m，两路侧向重叠，
+  CS2 会把旧节点拉并/重连（路段数反而减少）；规划路线与既有平行道路要留 > 路宽 的间距。
