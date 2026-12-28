@@ -355,3 +355,57 @@ C#）：
 - 实机验收（2026-12-28）：CityMaker 0.1.0 成功加载；`/game/new` 在 River Valley
   新建 `CityMakerTest`；截图左上角出现 `CM` 按钮（`GameTopLeft` 注入生效）；
   `POST /build/road` 建出 100 m `Small Road`，`/city/roads` 可查回。
+
+## 11. 实机原型记录（Phase 1 隧道，2026-12-28）
+
+- 环境：按需求停用 Placemaker 本地 Mod（`Mods\Placemaker` 改名 `.Placemaker`）；
+  `scripts/launch-game.ps1` 在 Steam 未运行时自动拉起 Steam 并等待 `console_log.txt`
+  出现 `System startup time`。
+- 在 River Valley 新建 `TunnelTest`，沿 `x=-900` 由南向北用 `Medium Road` 跨过既有
+  `High-voltage Line`（z≈-23）与 `Highway Oneway`（z≈12–36）：
+  1. `POST /build/road/connect`：(-900,-250)→(-900,-70)，`e1=0`、`e2=-14`（下坡）
+  2. (-900,-70)→(-900,85)，`e1=e2=-14`（隧道段）
+  3. (-900,85)→(-900,265)，`e1=-14`、`e2=0`（上坡）
+- `/build/road/connect` 自动把坡道拆成 2 段（节点在 z=-198、z=217），全部节点首尾相连。
+- 为核实隧道 composition，给 `/city/roads` 增加诊断字段：`elevation {min,max}`、
+  `composition`（`Composition.m_Edge` 指向的 `NetCompositionData.m_Flags.m_General`）、
+  `tunnel`（Tunnel 位）。实测：
+  - 中段（z=-70..85，155 m）：`elevation = -14.86..-14.15`，
+    `composition = "Edge, Tunnel, Pavement"`，`tunnel = true`；
+  - 下坡/上坡段：`composition = "Edge, Pavement"`，`tunnel = false`，elevation 约
+    -8.5..-9.2；两端 z<-198、z>217 为地面（elevation 0）。
+- 隧道判定规则（反编译 `Game.Prefabs.NetCompositionHelpers.GetElevationFlags`）：
+  `cmax(start/end/mid 高程) <= -2×limit` 且 `cmin(...) <= -3×limit` 才判
+  `CompositionFlags.General.Tunnel`；Elevation 为相对地面值，道路 limit 约 4 m → 需
+  最大 ≤ -8、最小 ≤ -12。
+- 截图注意：游戏窗口 1600×900 在屏幕左上时，鼠标停在窗口边缘会触发边缘滚动，导致
+  `/camera/set` 后 pivot 持续漂移；把鼠标移到窗口中心（800,480）后再 set 即稳定。
+- 存档 `CityMakerTunnelProto`（`User/2caad2e126eb63a91a59df116c43eabd`）保留该原型
+  隧道，便于下轮加载复查。
+
+## 12. 调试套件最佳实践（借鉴 Placemaker，2026-12-28 实装）
+
+研究 `D:\GitHub\placemaker\tools\suite\`（`Run-Suite.ps1`、`Launch.ps1`、`Game-Dispatcher.ps1`）
+与 `Game/Suite/SuiteLook.cs`、`SuiteShots.cs` 后，把适用的做法移植到了
+`scripts/launch-game.ps1`：
+
+- **启动前保存设置、退出后恢复**：`Settings.coc`、`launcher-settings.json` 备份到
+  `.qwen/dev-run/settings-backup/`，`-Wait` 退出时（或下次启动、`-RestoreOnly`）原样恢复；
+  有别的 Cities2.exe 或 Paradox Launcher 在跑时直接 STOP，不碰用户会话。
+- **调试档（仅本次运行）**：`launcher-settings.json` 设为 `windowed` + `1600x900` +
+  关 vsync；`Settings.coc` 设为 `displayMode=Window`、分辨率 1600x900、`vSync=false`、
+  `edgeScrolling=false`（原文件没有该键时插入 `Gameplay Settings` 组）、关体积云/
+  距离云/云阴影、`lodCrossFade=false`、`levelOfDetail=1`、关动态分辨率/景深/运动
+  模糊、`masterVolume` 存在时置 0。
+- **Steam 自动启动与真正就绪**：Steam 未运行时 `-silent` 启动，等到 `console_log.txt`
+  出现新的（时间戳 ≥ 启动时刻）`System startup time` 且 `connection_log.txt` 出现新的
+  `[Logged On` 行后再启动游戏。只嗅 tail 字符串会误把旧日志当就绪，游戏会以
+  `SceneFlow ... failed to initialize` + `GameManager.Update` NullRef 秒退。
+- **窗口化 + 关边缘滚动**：`-screen-fullscreen 0 -screen-width 1600 -screen-height 900`
+  必须配合上面的持久化设置才生效，否则 CS2 按用户存档的 `borderless_fullscreen` 全屏
+  启动；`edgeScrolling` 默认 true 时鼠标停在窗口边缘会让相机持续漂移（`/camera/set`
+  后 pivot 一直跑）。实测改后截图 1600x900，`/camera/set` 后 3 秒 pivot 漂移 0.0 m。
+- **退出留档**：`-Wait` 退出后把 `Player.log`、`Logs\CityMaker.log` 复制到
+  `.qwen/dev-run/last-exit/`。
+- 可继续借鉴但暂未做：`SuiteLook`（固定正午光照/无天气/无图标/无路名）、`SuiteShots`
+  （相机实测修正、稳定门控与像素差截图）、`GameQueue`（多 Agent 单游戏排队）。

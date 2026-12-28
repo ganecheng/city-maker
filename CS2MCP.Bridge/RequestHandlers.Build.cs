@@ -178,6 +178,23 @@ namespace CS2MCP
                     total++;
                     if (results.Count < limit)
                     {
+                        float2 edgeElevation = EntityManager.HasComponent<Game.Net.Elevation>(entity)
+                            ? EntityManager.GetComponentData<Game.Net.Elevation>(entity).m_Elevation
+                            : float2.zero;
+                        string composition = null;
+                        bool tunnel = false;
+                        if (EntityManager.HasComponent<Game.Net.Composition>(entity))
+                        {
+                            Game.Net.Composition edgeComposition = EntityManager.GetComponentData<Game.Net.Composition>(entity);
+                            if (edgeComposition.m_Edge != Entity.Null
+                                && EntityManager.Exists(edgeComposition.m_Edge)
+                                && EntityManager.HasComponent<NetCompositionData>(edgeComposition.m_Edge))
+                            {
+                                CompositionFlags flags = EntityManager.GetComponentData<NetCompositionData>(edgeComposition.m_Edge).m_Flags;
+                                composition = flags.m_General.ToString();
+                                tunnel = (flags.m_General & CompositionFlags.General.Tunnel) != 0;
+                            }
+                        }
                         results.Add(new
                         {
                             entity = new { index = entity.Index, version = entity.Version },
@@ -185,6 +202,9 @@ namespace CS2MCP
                             start = new { x = curve.m_Bezier.a.x, z = curve.m_Bezier.a.z },
                             end = new { x = curve.m_Bezier.d.x, z = curve.m_Bezier.d.z },
                             length = curve.m_Length,
+                            elevation = new { min = edgeElevation.x, max = edgeElevation.y },
+                            composition,
+                            tunnel,
                         });
                     }
                 }

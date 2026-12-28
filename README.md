@@ -37,9 +37,18 @@ powershell -ExecutionPolicy Bypass -File scripts\launch-game.ps1 -Wait
 
 直接启动 `Cities2.exe`（设置 `SteamAppId=949230`、`SteamGameId=949230`，默认
 `-disableModding -disableCodeModding-` 只加载本地 Mod），绕开 Steam 启动选项与
-Paradox Launcher；需 Steam 在运行。做法参考
-`D:\GitHub\placemaker\tools\suite\Launch.ps1`。`-AllMods` 加载整套播放集，
-`-DevMode` 追加 `-developerMode`。
+Paradox Launcher。Steam 未运行时会自动 `-silent` 启动，并等到日志出现新的
+`System startup time` 与 `[Logged On` 才启动游戏。
+
+调试档（借鉴 `D:\GitHub\placemaker\tools\suite`）：启动前把 `Settings.coc`、
+`launcher-settings.json` 备份到 `.qwen/dev-run/settings-backup/`，本次运行改为
+1600x900 窗口、关边缘滚动、关 vsync、关云/景深/运动模糊/LOD 淡入等；`-Wait`
+退出时（或 `-RestoreOnly`）自动恢复用户原设置。有别的 Cities2.exe 或
+Paradox Launcher 在跑时直接拒绝，不碰用户会话。退出后日志留在
+`.qwen/dev-run/last-exit/`。
+
+参数：`-AllMods` 加载整套播放集；`-DevMode` 追加 `-developerMode`；
+`-KeepSettings` 不改用户显示/画质设置；`-RestoreOnly` 只恢复设置备份。
 
 ## 文档
 
