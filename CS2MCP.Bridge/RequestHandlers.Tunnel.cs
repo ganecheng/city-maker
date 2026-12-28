@@ -175,64 +175,247 @@ namespace CS2MCP
             return math.lerp(heights[i0], heights[i1], t - i0);
         }
 
+        private sealed class TunnelOptions
+        {
+            public float Margin = float.NaN;
+            public float PortalMargin = float.NaN;
+            public float MaxGrade = float.NaN;
+            public float WaterDepth = float.NaN;
+            public float MergeGap = float.NaN;
+            public float MaxRouteLength = float.NaN;
+        }
+
+        private sealed class TunnelPlanSegment
+        {
+            public string Role;
+            public float X1;
+            public float Z1;
+            public float X2;
+            public float Z2;
+            public float E1;
+            public float E2;
+            public float Length;
+        }
+
+        private sealed class TunnelPlanData
+        {
+            public int ErrorCode;
+            public string Error;
+            public bool Ok;
+            public string PrefabName;
+            public float X1;
+            public float Z1;
+            public float X2;
+            public float Z2;
+            public float RouteLength;
+            public float ElevationLimit;
+            public float DefaultWidth;
+            public float MaxSlopeSteepness;
+            public float RequiredDepth;
+            public float DepthMargin;
+            public float PortalMargin;
+            public float MaxGrade;
+            public float MergeGap;
+            public float WaterDepth;
+            public List<ObstacleHit> Hits;
+            public List<TunnelZone> Zones;
+            public List<TunnelPlanSegment> Segments;
+        }
+
         private BridgeResponse PlanTunnel(BridgeRequest request)
         {
             if (!TryGetCity(out _, out BridgeResponse error))
             {
                 return error;
             }
-            if (!request.Query.TryGetValue("prefab", out string prefabName) || string.IsNullOrEmpty(prefabName))
-            {
-                return BridgeResponse.Error(400, "provide ?prefab=<name from /prefabs?category=road|net>");
-            }
-            if (!request.TryGetFloat("x1", out float x1) || !request.TryGetFloat("z1", out float z1)
+            if (!request.Query.TryGetValue("prefab", out string prefabName) || string.IsNullOrEmpty(prefabName)
+                || !request.TryGetFloat("x1", out float x1) || !request.TryGetFloat("z1", out float z1)
                 || !request.TryGetFloat("x2", out float x2) || !request.TryGetFloat("z2", out float z2))
             {
-                return BridgeResponse.Error(400, "provide ?x1=&z1=&x2=&z2= world coordinates for both endpoints");
+                return BridgeResponse.Error(400, "provide ?prefab=...&x1=&z1=&x2=&z2=<world coordinates for both endpoints>");
+            }
+            var options = new TunnelOptions();
+            if (request.TryGetFloat("margin", out float v)) options.Margin = v;
+            if (request.TryGetFloat("portalMargin", out v)) options.PortalMargin = v;
+            if (request.TryGetFloat("maxGrade", out v)) options.MaxGrade = v;
+            if (request.TryGetFloat("waterDepth", out v)) options.WaterDepth = v;
+            if (request.TryGetFloat("mergeGap", out v)) options.MergeGap = v;
+            TunnelPlanData plan = ComputeTunnelPlan(prefabName, x1, z1, x2, z2, options, CollectObstacleEdges());
+            if (plan.ErrorCode != 0)
+            {
+                return BridgeResponse.Error(plan.ErrorCode, plan.Error);
+            }
+            var obstacleResults = new List<object>();
+            foreach (ObstacleHit hit in plan.Hits)
+            {
+                obstacleResults.Add(new
+                {
+                    kind = hit.Kind,
+                    prefab = hit.Prefab,
+                    station = Round3(hit.Station),
+                    x = Round3(hit.X),
+                    z = Round3(hit.Z),
+                });
+            }
+            if (!plan.Ok)
+            {
+                return BridgeResponse.Json(new
+                {
+                    ok = false,
+                    error = plan.Error,
+                    prefab = plan.PrefabName,
+                    route = new { x1 = plan.X1, z1 = plan.Z1, x2 = plan.X2, z2 = plan.Z2, length = Round3(plan.RouteLength) },
+                    geometry = new
+                    {
+                        elevationLimit = plan.ElevationLimit,
+                        defaultWidth = plan.DefaultWidth,
+                        maxSlopeSteepness = plan.MaxSlopeSteepness,
+                        requiredDepth = Round3(plan.RequiredDepth),
+                        maxGrade = plan.MaxGrade,
+                        mergeGap = Round3(plan.MergeGap),
+                    },
+                    obstacles = obstacleResults,
+                });
+            }
+            var zoneResults = new List<object>();
+            foreach (TunnelZone zone in plan.Zones)
+            {
+                zoneResults.Add(new
+                {
+                    rampStart = Round3(zone.RampStart),
+                    tunnelStart = Round3(zone.TunnelStart),
+                    tunnelEnd = Round3(zone.TunnelEnd),
+                    rampEnd = Round3(zone.RampEnd),
+                    tunnelY = Round3(zone.TunnelY),
+                    minGround = Round3(zone.MinGround),
+                    obstacles = zone.ObstacleCount,
+                });
+            }
+            var segmentResults = new List<object>();
+            foreach (TunnelPlanSegment seg in plan.Segments)
+            {
+                segmentResults.Add(new
+                {
+                    role = seg.Role,
+                    x1 = Round3(seg.X1),
+                    z1 = Round3(seg.Z1),
+                    x2 = Round3(seg.X2),
+                    z2 = Round3(seg.Z2),
+                    e1 = Round3(seg.E1),
+                    e2 = Round3(seg.E2),
+                    length = Round3(seg.Length),
+                });
+            }
+            return BridgeResponse.Json(new
+            {
+                ok = true,
+                prefab = plan.PrefabName,
+                route = new { x1 = plan.X1, z1 = plan.Z1, x2 = plan.X2, z2 = plan.Z2, length = Round3(plan.RouteLength) },
+                geometry = new
+                {
+                    elevationLimit = plan.ElevationLimit,
+                    defaultWidth = plan.DefaultWidth,
+                    maxSlopeSteepness = plan.MaxSlopeSteepness,
+                    requiredDepth = Round3(plan.RequiredDepth),
+                    depthMargin = plan.DepthMargin,
+                    portalMargin = Round3(plan.PortalMargin),
+                    maxGrade = plan.MaxGrade,
+                    mergeGap = Round3(plan.MergeGap),
+                    waterDepth = plan.WaterDepth,
+                },
+                needsTunnel = plan.Zones.Count > 0,
+                obstacles = obstacleResults,
+                zones = zoneResults,
+                segments = segmentResults,
+                note = "e1/e2 are terrain-relative meters for POST /build/road/connect; apply segments in order with snapping",
+            });
+        }
+
+        private TunnelPlanData ComputeTunnelPlan(
+            string prefabName,
+            float x1,
+            float z1,
+            float x2,
+            float z2,
+            TunnelOptions options,
+            List<ObstacleEdge> obstacleEdges)
+        {
+            var plan = new TunnelPlanData
+            {
+                PrefabName = prefabName,
+                X1 = x1,
+                Z1 = z1,
+                X2 = x2,
+                Z2 = z2,
+                Hits = new List<ObstacleHit>(),
+                Zones = new List<TunnelZone>(),
+                Segments = new List<TunnelPlanSegment>(),
+            };
+            if (string.IsNullOrEmpty(prefabName))
+            {
+                plan.ErrorCode = 400;
+                plan.Error = "provide ?prefab=<name from /prefabs?category=road|net>";
+                return plan;
             }
             float2 a = new float2(x1, z1);
             float2 b = new float2(x2, z2);
             float routeLength = math.distance(a, b);
+            plan.RouteLength = routeLength;
             if (routeLength < 8f)
             {
-                return BridgeResponse.Error(400, $"route too short ({routeLength:F1} m); minimum ~8 m");
+                plan.ErrorCode = 400;
+                plan.Error = $"route too short ({routeLength:F1} m); minimum ~8 m";
+                return plan;
             }
-            if (routeLength > 1500f)
+            float maxRouteLength = options != null && !float.IsNaN(options.MaxRouteLength) ? options.MaxRouteLength : 1500f;
+            if (routeLength > maxRouteLength)
             {
-                return BridgeResponse.Error(400, $"route too long ({routeLength:F0} m); plan in sections of <= 1500 m");
+                plan.ErrorCode = 400;
+                plan.Error = $"route too long ({routeLength:F0} m); plan in sections of <= {maxRouteLength:F0} m";
+                return plan;
             }
             if (!TryFindPrefabByName(NetPrefabQuery, prefabName, out Entity prefabEntity, out PrefabBase prefab))
             {
-                return BridgeResponse.Error(404, $"unknown network prefab '{prefabName}'");
+                plan.ErrorCode = 404;
+                plan.Error = $"unknown network prefab '{prefabName}'";
+                return plan;
             }
             if (!EntityManager.HasComponent<NetGeometryData>(prefabEntity))
             {
-                return BridgeResponse.Error(400, $"prefab '{prefab.name}' has no NetGeometryData");
+                plan.ErrorCode = 400;
+                plan.Error = $"prefab '{prefab.name}' has no NetGeometryData";
+                return plan;
             }
-
+            plan.PrefabName = prefab.name;
             NetGeometryData geometry = EntityManager.GetComponentData<NetGeometryData>(prefabEntity);
             float limit = geometry.m_ElevationLimit;
             float width = geometry.m_DefaultWidth;
             float prefabMaxSlope = geometry.m_MaxSlopeSteepness;
-            float margin = request.TryGetFloat("margin", out float rawMargin) ? math.clamp(rawMargin, 0f, 10f) : 2f;
-            float portalMargin = request.TryGetFloat("portalMargin", out float rawPortal)
-                ? math.clamp(rawPortal, 5f, 100f)
+            float margin = options != null && !float.IsNaN(options.Margin) ? math.clamp(options.Margin, 0f, 10f) : 2f;
+            float portalMargin = options != null && !float.IsNaN(options.PortalMargin)
+                ? math.clamp(options.PortalMargin, 5f, 100f)
                 : math.max(20f, width * 1.5f + 10f);
-            float grade = request.TryGetFloat("maxGrade", out float rawGrade)
-                ? math.clamp(rawGrade, 0.02f, 0.25f)
+            float grade = options != null && !float.IsNaN(options.MaxGrade)
+                ? math.clamp(options.MaxGrade, 0.02f, 0.25f)
                 : (prefabMaxSlope > 0.02f ? math.min(prefabMaxSlope, 0.10f) : 0.08f);
-            float waterThreshold = request.TryGetFloat("waterDepth", out float rawWaterDepth)
-                ? math.max(0.05f, rawWaterDepth)
+            float waterThreshold = options != null && !float.IsNaN(options.WaterDepth)
+                ? math.max(0.05f, options.WaterDepth)
                 : 0.5f;
             float requiredDepth = limit * 3f + margin;
             float nominalRamp = requiredDepth / grade;
             float defaultMergeGap = math.max(60f, nominalRamp * 2f + 40f);
-            float mergeGap = request.TryGetFloat("mergeGap", out float rawMergeGap)
-                ? math.max(0f, rawMergeGap)
-                : defaultMergeGap;
+            float mergeGap = options != null && !float.IsNaN(options.MergeGap) ? math.max(0f, options.MergeGap) : defaultMergeGap;
+            plan.ElevationLimit = limit;
+            plan.DefaultWidth = width;
+            plan.MaxSlopeSteepness = prefabMaxSlope;
+            plan.RequiredDepth = requiredDepth;
+            plan.DepthMargin = margin;
+            plan.PortalMargin = portalMargin;
+            plan.MaxGrade = grade;
+            plan.MergeGap = mergeGap;
+            plan.WaterDepth = waterThreshold;
 
             float2 dir = (b - a) / routeLength;
-            float2 perp = new float2(-dir.y, dir.x);
             int sampleCount = math.max(2, (int)math.ceil(routeLength / kTunnelSampleStep) + 1);
             float step = routeLength / (sampleCount - 1);
             float[] heights = new float[sampleCount];
@@ -245,8 +428,7 @@ namespace CS2MCP
                 heights[i] = TerrainUtils.SampleHeight(ref heightData, new float3(p.x, 0f, p.y));
             }
 
-            var hits = new List<ObstacleHit>();
-
+            var hits = plan.Hits;
             WaterSystem water = World.GetOrCreateSystemManaged<WaterSystem>();
             WaterSurfaceData<SurfaceWater> surface = water.GetSurfaceData(out JobHandle waterDeps);
             waterDeps.Complete();
@@ -276,7 +458,8 @@ namespace CS2MCP
 
             const int subSegments = 10;
             float2 routeVec = b - a;
-            foreach (ObstacleEdge edge in CollectObstacleEdges())
+            List<ObstacleEdge> edges = obstacleEdges ?? CollectObstacleEdges();
+            foreach (ObstacleEdge edge in edges)
             {
                 float2 prev = MathUtils.Position(edge.Bezier, 0f).xz;
                 for (int k = 1; k <= subSegments; k++)
@@ -312,18 +495,12 @@ namespace CS2MCP
             }
 
             hits.Sort((left, right) => left.IntervalStart.CompareTo(right.IntervalStart));
-
             var intervals = new List<ObstacleHit>();
             foreach (ObstacleHit hit in hits)
             {
                 if (intervals.Count > 0 && hit.IntervalStart <= intervals[intervals.Count - 1].IntervalEnd + mergeGap)
                 {
-                    ObstacleHit last = intervals[intervals.Count - 1];
-                    last.IntervalEnd = math.max(last.IntervalEnd, hit.IntervalEnd);
-                    if (string.Equals(last.Kind, hit.Kind, StringComparison.Ordinal) && last.Kind == "river")
-                    {
-                        // same river run; keep the merged interval
-                    }
+                    intervals[intervals.Count - 1].IntervalEnd = math.max(intervals[intervals.Count - 1].IntervalEnd, hit.IntervalEnd);
                 }
                 else
                 {
@@ -358,88 +535,60 @@ namespace CS2MCP
                 zones = null;
                 planError = null;
             }
-
-            var obstacleResults = new List<object>();
-            foreach (ObstacleHit hit in hits)
-            {
-                obstacleResults.Add(new
-                {
-                    kind = hit.Kind,
-                    prefab = hit.Prefab,
-                    station = Round3(hit.Station),
-                    x = Round3(hit.X),
-                    z = Round3(hit.Z),
-                });
-            }
-
             if (zones == null)
             {
-                return BridgeResponse.Json(new
-                {
-                    ok = false,
-                    error = planError ?? "could not fit tunnel ramps within the route",
-                    prefab = prefab.name,
-                    route = new { x1, z1, x2, z2, length = Round3(routeLength) },
-                    geometry = new
-                    {
-                        elevationLimit = limit,
-                        defaultWidth = width,
-                        maxSlopeSteepness = prefabMaxSlope,
-                        requiredDepth = Round3(requiredDepth),
-                        maxGrade = grade,
-                        mergeGap = Round3(mergeGap),
-                    },
-                    obstacles = obstacleResults,
-                });
+                plan.Ok = false;
+                plan.Error = planError ?? "could not fit tunnel ramps within the route";
+                return plan;
             }
 
-            var zoneResults = new List<object>();
-            var segmentResults = new List<object>();
+            plan.Ok = true;
+            plan.Zones = zones;
             float cursor = 0f;
             foreach (TunnelZone zone in zones)
             {
-                AddSurfaceSegments(segmentResults, a, dir, cursor, zone.RampStart);
+                AddPlanSurfaceSegments(plan.Segments, a, dir, cursor, zone.RampStart);
                 float groundAtStart = GroundAt(heights, step, routeLength, zone.TunnelStart);
                 float groundAtEnd = GroundAt(heights, step, routeLength, zone.TunnelEnd);
-                AddSegment(segmentResults, "rampDown", a, dir, zone.RampStart, zone.TunnelStart, 0f, zone.TunnelY - groundAtStart);
-                AddSegment(segmentResults, "tunnel", a, dir, zone.TunnelStart, zone.TunnelEnd, zone.TunnelY - groundAtStart, zone.TunnelY - groundAtEnd);
-                AddSegment(segmentResults, "rampUp", a, dir, zone.TunnelEnd, zone.RampEnd, zone.TunnelY - groundAtEnd, 0f);
+                AddPlanSegment(plan.Segments, "rampDown", a, dir, zone.RampStart, zone.TunnelStart, 0f, zone.TunnelY - groundAtStart);
+                AddPlanSegment(plan.Segments, "tunnel", a, dir, zone.TunnelStart, zone.TunnelEnd, zone.TunnelY - groundAtStart, zone.TunnelY - groundAtEnd);
+                AddPlanSegment(plan.Segments, "rampUp", a, dir, zone.TunnelEnd, zone.RampEnd, zone.TunnelY - groundAtEnd, 0f);
                 cursor = zone.RampEnd;
-                zoneResults.Add(new
-                {
-                    rampStart = Round3(zone.RampStart),
-                    tunnelStart = Round3(zone.TunnelStart),
-                    tunnelEnd = Round3(zone.TunnelEnd),
-                    rampEnd = Round3(zone.RampEnd),
-                    tunnelY = Round3(zone.TunnelY),
-                    minGround = Round3(zone.MinGround),
-                    obstacles = zone.ObstacleCount,
-                });
             }
-            AddSurfaceSegments(segmentResults, a, dir, cursor, routeLength);
+            AddPlanSurfaceSegments(plan.Segments, a, dir, cursor, routeLength);
+            return plan;
+        }
 
-            return BridgeResponse.Json(new
+        private static void AddPlanSurfaceSegments(List<TunnelPlanSegment> segments, float2 a, float2 dir, float from, float to)
+        {
+            if (to - from > 0.5f)
             {
-                ok = true,
-                prefab = prefab.name,
-                route = new { x1, z1, x2, z2, length = Round3(routeLength) },
-                geometry = new
-                {
-                    elevationLimit = limit,
-                    defaultWidth = width,
-                    maxSlopeSteepness = prefabMaxSlope,
-                    requiredDepth = Round3(requiredDepth),
-                    depthMargin = margin,
-                    portalMargin = Round3(portalMargin),
-                    maxGrade = grade,
-                    mergeGap = Round3(mergeGap),
-                    waterDepth = waterThreshold,
-                },
-                needsTunnel = zones.Count > 0,
-                obstacles = obstacleResults,
-                zones = zoneResults,
-                segments = segmentResults,
-                note = "e1/e2 are terrain-relative meters for POST /build/road/connect; apply segments in order with snapping",
+                AddPlanSegment(segments, "surface", a, dir, from, to, 0f, 0f);
+            }
+        }
+
+        private static void AddPlanSegment(
+            List<TunnelPlanSegment> segments,
+            string role,
+            float2 a,
+            float2 dir,
+            float from,
+            float to,
+            float e1,
+            float e2)
+        {
+            float2 p1 = a + dir * from;
+            float2 p2 = a + dir * to;
+            segments.Add(new TunnelPlanSegment
+            {
+                Role = role,
+                X1 = p1.x,
+                Z1 = p1.y,
+                X2 = p2.x,
+                Z2 = p2.y,
+                E1 = e1,
+                E2 = e2,
+                Length = to - from,
             });
         }
 
@@ -547,39 +696,6 @@ namespace CS2MCP
                 });
             }
             return zones;
-        }
-
-        private static void AddSurfaceSegments(List<object> segments, float2 a, float2 dir, float from, float to)
-        {
-            if (to - from > 0.5f)
-            {
-                AddSegment(segments, "surface", a, dir, from, to, 0f, 0f);
-            }
-        }
-
-        private static void AddSegment(
-            List<object> segments,
-            string role,
-            float2 a,
-            float2 dir,
-            float from,
-            float to,
-            float e1,
-            float e2)
-        {
-            float2 p1 = a + dir * from;
-            float2 p2 = a + dir * to;
-            segments.Add(new
-            {
-                role,
-                x1 = Round3(p1.x),
-                z1 = Round3(p1.y),
-                x2 = Round3(p2.x),
-                z2 = Round3(p2.y),
-                e1 = Round3(e1),
-                e2 = Round3(e2),
-                length = Round3(to - from),
-            });
         }
 
         private static float Round3(float value)

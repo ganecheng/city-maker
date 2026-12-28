@@ -470,3 +470,29 @@ C#）：
   `selectedCrossingTotal=45`。
 - 局部区域验证（`minX=-1150,maxX=-600,minZ=-500,maxZ=500`，76 条边）：选中的 powerline 与
   highway 下穿点都落在 x=-1000 的 primary 线上，符合“优先主干”。
+
+## 15. Phase 3 第二步：选中下穿点接入隧道走廊（2026-12-28 实测）
+
+- 重构 `RequestHandlers.Tunnel.cs`：把 `/plan/tunnel` 的规划逻辑抽成 `ComputeTunnelPlan(...)`
+  （返回 `TunnelPlanData`，含 zones/segments；`TunnelOptions` 可覆盖 margin/portalMargin/
+  maxGrade/waterDepth/mergeGap/MaxRouteLength）。`/plan/tunnel` 行为保持不变，默认路线上限 1500 m。
+- `/plan/city` 现在为每个选中下穿点沿其网格线生成隧道走廊：
+  - 以选中边为中心沿网格线向两侧扩展（extra 1..12，路线上限 3200 m，靠地图边界自动向内收缩），
+    取第一个能生成 zone 的跨度；若选中边已被更早的走廊覆盖则跳过；
+  - 走廊覆盖范围内的网格边标记 `TunnelReplaced`（不再按普通网格路面建）；
+  - 走廊 ramp/tunnel 足迹（zone.RampStart..RampEnd）经过的网格顶点处，把垂直方向两条相邻
+    网格边标记 `TunnelConflictRemoved`（避免与坡道/洞口冲突）；
+  - 规划失败的选中点记入 `tunnelFailures`（原因：坡道空间不足/走廊重叠等）；
+  - `segments=true` 时 `tunnelPlans` 附带 segments（role/x/z/e1/e2/length）。
+- 整图默认密度实测：counts `surface=9520`、`tunnelCorridor=152`、`tunnelConflictBreak=207`、
+  `tunnelCrossing=9`（选中但未成功规划）、`blockedObstacle=216`、`blockedRiver=0`、
+  `bigWater=1026`、`steep=15090`（合计 26220）；selected 45，tunnelPlans 27
+  （river 9、rail 9、powerline 5、highway 4），失败 16（12 前坡道空间不足、1 后坡道空间不足、
+  3 路线与既有隧道走廊重叠）；最长规划路线 3125 m。
+- 局部区域（x -1150..-600, z -500..500）：选中 2 处（x=-1000 的 powerline + highway）
+  → 1 条规划（Large Road，route 625 m，5 段：surface 122、rampDown 174、tunnel 178、
+  rampUp 140、surface 11.1；zone 1；冲突移除 8 条垂直边），另一选中边已被该走廊覆盖。
+- 端到端实建验证受阻：按该计划逐段 `POST /build/road/connect?force=true` 时第一段被游戏
+  `ExceedsCityLimits` 拒绝（x=-1000 在测试存档 9 个已拥有地块之外，测试存档未解锁全部）。
+  这与预期一致：批量建造前需先实现“自动解锁全部/无限资金”。Phase 2 已在已拥有区域
+  （x=-840）验证过同套隧道段可建成 tunnel 截面。
