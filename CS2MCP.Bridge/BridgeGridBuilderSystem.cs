@@ -23,6 +23,7 @@ namespace CS2MCP
         public string Status = "pending"; // pending | ok | failed | skipped | cancelled
         public string Message;
         public int Attempts;
+        public List<Entity> BuiltRoads = new List<Entity>();
     }
 
     /// <summary>One zoning rectangle of a grid job.</summary>
@@ -433,7 +434,21 @@ namespace CS2MCP
             {
                 JObject body = JObject.Parse(text);
                 error = body.Value<string>("error");
-                segments = (body["segments"] as JArray)?.Count ?? 0;
+                if (body["segments"] is JArray segmentArray)
+                {
+                    segments = segmentArray.Count;
+                    foreach (JToken segment in segmentArray)
+                    {
+                        if (segment["road"] is JToken road)
+                        {
+                            piece.BuiltRoads.Add(new Entity
+                            {
+                                Index = road.Value<int>("index"),
+                                Version = road.Value<int>("version"),
+                            });
+                        }
+                    }
+                }
             }
             catch (Exception)
             {

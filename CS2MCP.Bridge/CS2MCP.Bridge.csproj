@@ -60,6 +60,14 @@
       <HintPath>$(ManagedDLLPath)\Colossal.Mathematics.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="Colossal.UI.Binding">
+      <HintPath>$(ManagedDLLPath)\Colossal.UI.Binding.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Colossal.UI">
+      <HintPath>$(ManagedDLLPath)\Colossal.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="Unity.Entities">
       <HintPath>$(ManagedDLLPath)\Unity.Entities.dll</HintPath>
       <Private>false</Private>

@@ -19,6 +19,8 @@ namespace CS2MCP
 
         public static BridgeSystem Instance { get; private set; }
 
+        public RequestHandlers Handlers => m_Handlers;
+
         private HttpBridgeServer m_Server;
         private RequestHandlers m_Handlers;
         private SimulationSystem m_SimulationSystem;

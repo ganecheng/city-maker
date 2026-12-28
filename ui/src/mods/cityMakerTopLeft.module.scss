@@ -16,10 +16,11 @@
   position: absolute;
   top: 60rem;
   left: 8rem;
-  width: 320rem;
+  width: 360rem;
   padding: 16rem;
   border-radius: 8rem;
-  background: rgba(18, 28, 38, 0.95);
+  background: rgba(18, 28, 38, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   color: #ffffff;
   pointer-events: auto;
 }
@@ -27,10 +28,76 @@
 .title {
   font-size: 18rem;
   font-weight: 700;
+  margin-bottom: 10rem;
+}
+
+.statusRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6rem;
+}
+
+.state {
+  font-size: 14rem;
+  font-weight: 700;
+  color: #8fd0ff;
+}
+
+.meta {
+  font-size: 12rem;
+  opacity: 0.85;
+}
+
+.bar {
+  width: 100%;
+  height: 8rem;
   margin-bottom: 8rem;
+  border-radius: 4rem;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.fill {
+  height: 100%;
+  background: #4da6ff;
+  transition: width 0.2s linear;
+}
+
+.message {
+  margin-top: 6rem;
+  font-size: 13rem;
+  line-height: 1.4;
+  color: #ffffff;
+  word-break: break-all;
+}
+
+.actions {
+  display: flex;
+  gap: 8rem;
+  margin-top: 12rem;
+}
+
+.action {
+  flex: 1;
+  padding: 8rem 10rem;
+  border-radius: 6rem;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(40, 76, 110, 0.95);
+  color: #ffffff;
+  font-size: 13rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.action:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .hint {
-  font-size: 13rem;
-  opacity: 0.8;
+  margin-top: 10rem;
+  font-size: 11rem;
+  line-height: 1.4;
+  opacity: 0.65;
 }

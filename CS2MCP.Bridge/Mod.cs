@@ -24,6 +24,8 @@ namespace CS2MCP
             updateSystem.UpdateAt<BridgeGridBuilderSystem>(SystemUpdatePhase.ToolUpdate);
             updateSystem.UpdateAt<BridgeToolWatchdogSystem>(SystemUpdatePhase.ToolUpdate);
             updateSystem.UpdateAt<CityMakerCheatSystem>(SystemUpdatePhase.UIUpdate);
+            updateSystem.UpdateAt<CityMakerBuildSystem>(SystemUpdatePhase.UIUpdate);
+            updateSystem.UpdateAt<CityMakerUISystem>(SystemUpdatePhase.UIUpdate);
         }
 
         public void OnDispose()

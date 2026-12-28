@@ -105,6 +105,14 @@ namespace CS2MCP
                     return PlanTunnel(request);
                 case "/plan/city":
                     return PlanCity(request);
+                case "/citymaker/status":
+                    return GetCityMakerStatus();
+                case "/citymaker/start":
+                    return StartCityMakerBuild(request);
+                case "/citymaker/stop":
+                    return StopCityMakerBuild();
+                case "/citymaker/regenerate":
+                    return RegenerateCityMakerBuild(request);
                 case "/city/loan":
                     return GetLoan();
                 case "/city/loan/set":

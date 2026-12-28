@@ -207,6 +207,7 @@ namespace CS2MCP
             float sampleStep = request.TryGetFloat("sampleStep", out float rawSampleStep) ? math.clamp(rawSampleStep, 5f, 100f) : 25f;
             int limit = request.TryGetInt("limit", out int rawLimit) ? math.clamp(rawLimit, 1, 2000) : 100;
             bool includeSegments = request.TryGetBool("segments", out bool rawSegments) && rawSegments;
+            bool includePieces = request.TryGetBool("pieces", out bool rawPieces) && rawPieces;
 
             List<CityGridLine> xLines = BuildCityLines(minX, maxX, primary, secondary, local);
             List<CityGridLine> zLines = BuildCityLines(minZ, maxZ, primary, secondary, local);
@@ -810,6 +811,55 @@ namespace CS2MCP
                 });
             }
 
+            List<object> pieceResults = null;
+            if (includePieces)
+            {
+                pieceResults = new List<object>();
+                foreach (CityGridEdge edge in edges)
+                {
+                    if (edge.BigWater || edge.Steep || edge.TunnelReplaced || edge.TunnelConflictRemoved || edge.Selected
+                        || edge.HasObstacle || edge.HasRiver)
+                    {
+                        continue;
+                    }
+                    float length = math.distance(new float2(edge.X1, edge.Z1), new float2(edge.X2, edge.Z2));
+                    pieceResults.Add(new
+                    {
+                        group = "surface:" + edge.ClassName,
+                        role = "surface",
+                        prefab = edge.Prefab,
+                        x1 = Round3(edge.X1),
+                        z1 = Round3(edge.Z1),
+                        x2 = Round3(edge.X2),
+                        z2 = Round3(edge.Z2),
+                        e1 = 0f,
+                        e2 = 0f,
+                        length = Round3(length),
+                    });
+                }
+                foreach (CityTunnelPlan cityPlan in tunnelPlans)
+                {
+                    string prefabName = PrefabOf(cityPlan.Crossing.Level);
+                    string group = "tunnel:" + cityPlan.Crossing.Kind;
+                    foreach (TunnelPlanSegment seg in cityPlan.Plan.Segments)
+                    {
+                        pieceResults.Add(new
+                        {
+                            group,
+                            role = seg.Role,
+                            prefab = prefabName,
+                            x1 = Round3(seg.X1),
+                            z1 = Round3(seg.Z1),
+                            x2 = Round3(seg.X2),
+                            z2 = Round3(seg.Z2),
+                            e1 = Round3(seg.E1),
+                            e2 = Round3(seg.E2),
+                            length = Round3(seg.Length),
+                        });
+                    }
+                }
+            }
+
             return BridgeResponse.Json(new
             {
                 ok = true,
@@ -848,7 +898,9 @@ namespace CS2MCP
                 tunnelPlanFailures = tunnelFailures.Count,
                 tunnelFailures = tunnelFailures,
                 tunnelPlans = tunnelPlanResults,
-                note = "tunnel segments included when segments=1; building/executor and UI are next",
+                pieceTotal = pieceResults != null ? pieceResults.Count : 0,
+                pieces = pieceResults,
+                note = "tunnel segments when segments=true; buildable items when pieces=true; building/executor and UI are next",
             });
         }
 

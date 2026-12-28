@@ -515,3 +515,47 @@ C#）：
     `/city/roads` 显示 2 段 `Edge, Tunnel, Pavement`、`tunnel=true`（z -117..-79 与 -79..99，
     elevation 约 -14.4..-13.5 与 -15.6..-14.8），其余为地面/敞开挖方。自动解锁 + 隧道走廊
     端到端闭环通过。
+
+## 17. Phase 3 第四步：后台批量建造器 + CM 面板（2026-12-28 实测）
+
+- `/plan/city` 新增 `pieces=true`：输出所有可建件（每条 surface 网格边 + 每条隧道走廊段：
+  prefab/x1/z1/x2/z2/e1/e2/role/group）；完整默认参数约 9.5k 件。
+- `BridgeGridBuilderSystem` 扩展：`GridPiece.BuiltRoads` 记录 `/build/road/connect` 返回的
+  `segments[].road` 实体，供建造器记账。
+- 新增 `CityMakerBuildSystem`（UIUpdate）：
+  - `Start`：调 `/plan/city?pieces=true` 生成 `GridJob` 提交给 `BridgeGridBuilderSystem`，
+    自动暂停模拟并保存原速度；开始前若账本非空会拒绝（提示用“重新生成”）；
+  - 任务结束/取消/失败时把成功件的 `BuiltRoads` 记入内存账本并恢复原模拟速度；
+  - `Stop`：取消当前 GridJob；
+  - `Regenerate`：先停当前任务（如有），逐条用 `/build/demolish`（游戏推土机管线）拆除账本里的
+    道路，清理完后再重新规划并建造；
+  - `StatusJson()`：`state/message/processed/total/built/failed/ledger`。
+- 新增 `CityMakerUISystem`（UISystemBase，UIUpdate）：注册绑定
+  `CityMaker.panelState`（JSON ValueBinding）+ 触发 `start/stop/regenerate`（字符串参数可传
+  `/plan/city` 查询串，空串=全图）。
+- 新增开发端点（`RequestHandlers.CityMaker.cs`，已加入 POST 校验）：
+  `GET /citymaker/status`、`POST /citymaker/start?<plan参数>`、`POST /citymaker/stop`、
+  `POST /citymaker/regenerate?<plan参数>`。
+- `CS2MCP.Bridge.csproj` 增加 `Colossal.UI.Binding.dll` / `Colossal.UI.dll` 引用。
+- UI 面板（`ui/src/mods/cityMakerTopLeft.tsx`）：CM 按钮展开面板，显示状态、进度条、
+  成功/失败/已建路段数、消息，以及“开始生成/停止/重新生成”按钮；`ui` 构建通过。
+
+实测（新档 `BuildTest`，自动解锁/无限资金已生效）：
+
+- 小区域 `minX=-1150..-600, minZ=-500..500`：`/citymaker/start` 返回 55 段；任务
+  **约 3.5 秒完成**（成功 54、失败 1、账本 55 条路段——游戏拆分导致条数多于件数）；
+  模拟速度恢复为 `paused=false, selectedSpeed=1.0`；`/city/roads` 中仍有 2 段
+  `Edge, Tunnel, Pavement`（tunnel=true）。
+- `/citymaker/regenerate` 同区域：清理旧路（55 条）后重建，状态 cleaning→running→done，
+  重建 58 段全部成功、0 失败、账本 61；件数变化因道路施工自动改地形导致少量坡度/障碍分类
+  变化（随后再查规划为 56 件），属预期。
+- `stop` 测试：`/citymaker/regenerate` 放大区域（132 件），清理 61 条后开始建造，在
+  `processed=5/built=5` 时 `POST /citymaker/stop`，最终 `state=cancelled`、已建 6、未建 126、
+  账本 6；模拟速度同样恢复 1.0。
+- UI 实测：截图确认左上角 CM 按钮点击后面板展开，显示“已停止 / 132/132 / 成功 6 / 失败 0 /
+  已建路段 6”和三个按钮。
+
+已知限制（后续）：失败件的具体错误还没在面板列出；账本只在内存（读档后不保留，重新生成
+无法清掉上次存档建的路）；全图约 9600 件未整图实跑（小区域 55~132 件 3~6 秒，按比例需数分钟）；
+普通既有道路平交接入/建筑避让/大水域与陡坡的完整处理仍待补；隧道走廊与地面网格交叉冲突目前
+按删除垂直边处理。

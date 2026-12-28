@@ -191,7 +191,10 @@ namespace CS2MCP
                 || path == "/city/tiles/buy"
                 || path == "/transit/stops/place"
                 || path == "/transit/lines/create"
-                || path == "/transit/lines/delete";
+                || path == "/transit/lines/delete"
+                || path == "/citymaker/start"
+                || path == "/citymaker/stop"
+                || path == "/citymaker/regenerate";
         }
 
         private static BridgeResponse HandlePing()
