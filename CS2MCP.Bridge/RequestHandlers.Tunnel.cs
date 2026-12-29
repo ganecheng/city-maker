@@ -798,6 +798,33 @@ namespace CS2MCP
                     return null;
                 }
 
+                // The ramp profile must stay at or below the terrain between its
+                // surface connection and the tunnel portal; otherwise the game
+                // inserts extra portal nodes (which can land too close to the
+                // ramp endpoint or a junction).
+                float groundAtRampStart = GroundAt(heights, step, routeLength, rampStart);
+                for (float s = rampStart + 2f; s < tunnelStart - 1.99f; s += 2f)
+                {
+                    float t = (s - rampStart) / (tunnelStart - rampStart);
+                    float lineY = math.lerp(groundAtRampStart, tunnelY, t);
+                    if (lineY > GroundAt(heights, step, routeLength, s) + 0.25f)
+                    {
+                        error = $"rampDown at station {Round3(interval.Station)} m would emerge above terrain";
+                        return null;
+                    }
+                }
+                float groundAtRampEnd = GroundAt(heights, step, routeLength, rampEnd);
+                for (float s = rampEnd - 2f; s > tunnelEnd + 1.99f; s -= 2f)
+                {
+                    float t = (rampEnd - s) / (rampEnd - tunnelEnd);
+                    float lineY = math.lerp(groundAtRampEnd, tunnelY, t);
+                    if (lineY > GroundAt(heights, step, routeLength, s) + 0.25f)
+                    {
+                        error = $"rampUp at station {Round3(interval.Station)} m would emerge above terrain";
+                        return null;
+                    }
+                }
+
                 zones.Add(new TunnelZone
                 {
                     RampStart = rampStart,

@@ -115,7 +115,9 @@ namespace CS2MCP
             string prefabName,
             TunnelPlanSegment seg,
             List<CityGridLine> xLines,
-            List<CityGridLine> zLines)
+            List<CityGridLine> zLines,
+            TerrainHeightData heightData,
+            float junctionClearance)
         {
             bool horizontal = math.abs(seg.Z2 - seg.Z1) <= math.abs(seg.X2 - seg.X1);
             float a0 = horizontal ? seg.X1 : seg.Z1;
@@ -123,6 +125,15 @@ namespace CS2MCP
             if (math.abs(a1 - a0) < 0.01f)
             {
                 return;
+            }
+            float absY1 = 0f;
+            float absY2 = 0f;
+            if (seg.Role != "surface")
+            {
+                float hStart = TerrainUtils.SampleHeight(ref heightData, new float3(seg.X1, 0f, seg.Z1));
+                float hEnd = TerrainUtils.SampleHeight(ref heightData, new float3(seg.X2, 0f, seg.Z2));
+                absY1 = hStart + seg.E1;
+                absY2 = hEnd + seg.E2;
             }
             float lo = math.min(a0, a1);
             float hi = math.max(a0, a1);
@@ -134,6 +145,17 @@ namespace CS2MCP
                     for (int i = 0; i < xLines.Count; i++)
                     {
                         float c = xLines[i].Coord;
+                        if (c > lo + 0.01f && c < hi - 0.01f)
+                        {
+                            rawCuts.Add(c);
+                        }
+                    }
+                }
+                else if (seg.Length > MaxTunnelPieceLength + 0.01f)
+                {
+                    for (int i = 0; i + 1 < xLines.Count; i++)
+                    {
+                        float c = (xLines[i].Coord + xLines[i + 1].Coord) * 0.5f;
                         if (c > lo + 0.01f && c < hi - 0.01f)
                         {
                             rawCuts.Add(c);
@@ -154,10 +176,26 @@ namespace CS2MCP
                         }
                     }
                 }
+                else if (seg.Length > MaxTunnelPieceLength + 0.01f)
+                {
+                    for (int i = 0; i + 1 < zLines.Count; i++)
+                    {
+                        float c = (zLines[i].Coord + zLines[i + 1].Coord) * 0.5f;
+                        if (c > lo + 0.01f && c < hi - 0.01f)
+                        {
+                            rawCuts.Add(c);
+                        }
+                    }
+                }
             }
+            float minGap = math.max(20f, junctionClearance);
             var cuts = new List<float> { lo };
             foreach (float c in rawCuts)
             {
+                if (seg.Role != "surface" && (c - lo < minGap || hi - c < minGap))
+                {
+                    continue;
+                }
                 AddTunnelCut(cuts, c);
             }
             AddTunnelCut(cuts, hi);
@@ -171,8 +209,15 @@ namespace CS2MCP
                 float z1 = horizontal ? seg.Z1 : c1;
                 float x2 = horizontal ? c2 : seg.X2;
                 float z2 = horizontal ? seg.Z2 : c2;
-                float e1 = math.lerp(seg.E1, seg.E2, t1);
-                float e2 = math.lerp(seg.E1, seg.E2, t2);
+                float e1 = 0f;
+                float e2 = 0f;
+                if (seg.Role != "surface")
+                {
+                    float y1Abs = math.lerp(absY1, absY2, t1);
+                    float y2Abs = math.lerp(absY1, absY2, t2);
+                    e1 = y1Abs - TerrainUtils.SampleHeight(ref heightData, new float3(x1, 0f, z1));
+                    e2 = y2Abs - TerrainUtils.SampleHeight(ref heightData, new float3(x2, 0f, z2));
+                }
                 pieceResults.Add(new
                 {
                     group,
@@ -891,6 +936,31 @@ namespace CS2MCP
                         lastBlockingEdges = new List<object>();
                         continue;
                     }
+                    bool planHitsObstacle = false;
+                    if (obstacleEdges != null && obstacleEdges.Count > 0)
+                    {
+                        float planHalfWidth = RoadHalfWidthOf(crossingEdge.Level);
+                        foreach (TunnelPlanSegment planSeg in tp.Segments)
+                        {
+                            if (planSeg.Role == "tunnel")
+                            {
+                                continue;
+                            }
+                            if (SegmentNearObstacle(planSeg.X1, planSeg.Z1, planSeg.X2, planSeg.Z2,
+                                planHalfWidth, obstacleEdges, obstacleClearance))
+                            {
+                                planHitsObstacle = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (planHitsObstacle)
+                    {
+                        lastReason = "planned ramp/surface overlaps a nearby obstacle";
+                        lastBlockers = new List<string> { "obstacleOverlap" };
+                        lastBlockingEdges = new List<object>();
+                        break;
+                    }
                     for (int k = startIndex; k < endIndex; k++)
                     {
                         int edgeId = horizontal
@@ -1169,9 +1239,11 @@ namespace CS2MCP
                     List<float> splits = FindExistingRoadCrossings(edge, existingRoads);
                     float minJunctionGap = math.max(junctionClearance, MinSurfacePieceLength);
                     bool nearJunctionSplit = false;
-                    foreach (float split in splits)
+                    for (int i = 0; i < splits.Count; i++)
                     {
-                        if (split < minJunctionGap || length - split < minJunctionGap)
+                        float split = splits[i];
+                        if (split < minJunctionGap || length - split < minJunctionGap
+                            || (i > 0 && split - splits[i - 1] < minJunctionGap))
                         {
                             nearJunctionSplit = true;
                             break;
@@ -1204,7 +1276,7 @@ namespace CS2MCP
                     string group = "tunnel:" + cityPlan.Crossing.Kind;
                     foreach (TunnelPlanSegment seg in cityPlan.Plan.Segments)
                     {
-                        AddTunnelSegmentPieces(pieceResults, group, prefabName, seg, xLines, zLines);
+                        AddTunnelSegmentPieces(pieceResults, group, prefabName, seg, xLines, zLines, heightData, junctionClearance);
                     }
                 }
             }
@@ -1512,7 +1584,9 @@ namespace CS2MCP
                 edge.BuildingBlocked = true;
             }
             if (existingRoads != null && existingRoads.Count > 0
-                && SegmentOverlapsExistingRoad(x1, z1, x2, z2, RoadHalfWidthOf(line.Level), existingRoads))
+                && (SegmentOverlapsExistingRoad(x1, z1, x2, z2, RoadHalfWidthOf(line.Level), existingRoads)
+                    || EdgeEndpointNearExistingRoad(edge, 10f, existingRoads)
+                    || FindExistingRoadCrossings(edge, existingRoads).Count > 0))
             {
                 edge.ExistingRoadBlocked = true;
             }
@@ -1564,13 +1638,18 @@ namespace CS2MCP
             }
             if (!edge.BigWater && !edge.BuildingBlocked && !edge.ExistingRoadBlocked)
             {
-                float midX = (x1 + x2) * 0.5f;
-                float midZ = (z1 + z2) * 0.5f;
-                if (TerrainSlopeAt(heightData, x1, z1) > maxTerrainSlope
-                    || TerrainSlopeAt(heightData, midX, midZ) > maxTerrainSlope
-                    || TerrainSlopeAt(heightData, x2, z2) > maxTerrainSlope)
+                float sampleLength = math.distance(new float2(x1, z1), new float2(x2, z2));
+                int slopeSamples = math.max(2, (int)math.ceil(sampleLength / 10f));
+                for (int i = 0; i <= slopeSamples; i++)
                 {
-                    edge.Steep = true;
+                    float t = i / (float)slopeSamples;
+                    float sx = math.lerp(x1, x2, t);
+                    float sz = math.lerp(z1, z2, t);
+                    if (TerrainSlopeAt(heightData, sx, sz) > maxTerrainSlope)
+                    {
+                        edge.Steep = true;
+                        break;
+                    }
                 }
             }
             return edge;
@@ -1736,6 +1815,34 @@ namespace CS2MCP
                                 return true;
                             }
                         }
+                    }
+                    prev = cur;
+                }
+            }
+            return false;
+        }
+
+        private static bool EdgeEndpointNearExistingRoad(CityGridEdge edge, float radius, List<CityExistingRoad> roads)
+        {
+            float2 a = new float2(edge.X1, edge.Z1);
+            float2 b = new float2(edge.X2, edge.Z2);
+            float minX = math.min(edge.X1, edge.X2) - radius;
+            float maxX = math.max(edge.X1, edge.X2) + radius;
+            float minZ = math.min(edge.Z1, edge.Z2) - radius;
+            float maxZ = math.max(edge.Z1, edge.Z2) + radius;
+            foreach (CityExistingRoad road in roads)
+            {
+                if (road.Max.x < minX || road.Min.x > maxX || road.Max.y < minZ || road.Min.y > maxZ)
+                {
+                    continue;
+                }
+                float2 prev = MathUtils.Position(road.Bezier, 0f).xz;
+                for (int k = 1; k <= 16; k++)
+                {
+                    float2 cur = MathUtils.Position(road.Bezier, k / 16f).xz;
+                    if (math.min(PointSegmentDistance(a, prev, cur), PointSegmentDistance(b, prev, cur)) < radius)
+                    {
+                        return true;
                     }
                     prev = cur;
                 }
@@ -1919,14 +2026,17 @@ namespace CS2MCP
             {
                 return result;
             }
-            float2 a = new float2(edge.X1, edge.Z1);
-            float2 b = new float2(edge.X2, edge.Z2);
-            float2 routeVec = b - a;
-            float length = math.length(routeVec);
+            bool horizontal = math.abs(edge.Z2 - edge.Z1) <= math.abs(edge.X2 - edge.X1);
+            float fixedCoord = horizontal ? edge.Z1 : edge.X1;
+            float axisStart = horizontal ? edge.X1 : edge.Z1;
+            float axisEnd = horizontal ? edge.X2 : edge.Z2;
+            float length = math.abs(axisEnd - axisStart);
             if (length < 1e-4f)
             {
                 return result;
             }
+            float lo = math.min(axisStart, axisEnd);
+            float hi = math.max(axisStart, axisEnd);
             float minX = math.min(edge.X1, edge.X2) - 1f;
             float maxX = math.max(edge.X1, edge.X2) + 1f;
             float minZ = math.min(edge.Z1, edge.Z2) - 1f;
@@ -1937,27 +2047,59 @@ namespace CS2MCP
                 {
                     continue;
                 }
+                const int samples = 48;
                 float2 prev = MathUtils.Position(road.Bezier, 0f).xz;
-                for (int k = 1; k <= 8; k++)
+                float prevF = (horizontal ? prev.y : prev.x) - fixedCoord;
+                for (int k = 1; k <= samples; k++)
                 {
-                    float2 cur = MathUtils.Position(road.Bezier, k / 8f).xz;
-                    float2 seg = cur - prev;
-                    float denom = routeVec.x * seg.y - routeVec.y * seg.x;
-                    if (math.abs(denom) > 1e-6f)
+                    float t1 = k / (float)samples;
+                    float2 cur = MathUtils.Position(road.Bezier, t1).xz;
+                    float curF = (horizontal ? cur.y : cur.x) - fixedCoord;
+                    float rootT = float.NaN;
+                    if (math.abs(prevF) < 1e-5f)
                     {
-                        float2 delta = prev - a;
-                        float routeT = (delta.x * seg.y - delta.y * seg.x) / denom;
-                        float roadT = (delta.x * routeVec.y - delta.y * routeVec.x) / denom;
-                        if (routeT >= 0f && routeT <= 1f && roadT >= 0f && roadT <= 1f)
+                        rootT = (k - 1) / (float)samples;
+                    }
+                    else if (math.abs(curF) < 1e-5f)
+                    {
+                        rootT = t1;
+                    }
+                    else if (prevF * curF < 0f)
+                    {
+                        float r0 = 0f;
+                        float r1 = 1f;
+                        float f0 = prevF;
+                        for (int it = 0; it < 24; it++)
                         {
-                            float station = routeT * length;
-                            if (station > 10f && station < length - 10f)
+                            float mid = (r0 + r1) * 0.5f;
+                            float2 pm = MathUtils.Position(road.Bezier, math.lerp((k - 1) / (float)samples, t1, mid)).xz;
+                            float fm = (horizontal ? pm.y : pm.x) - fixedCoord;
+                            if (fm * f0 <= 0f)
                             {
-                                result.Add(station);
+                                r1 = mid;
                             }
+                            else
+                            {
+                                r0 = mid;
+                                f0 = fm;
+                            }
+                        }
+                        rootT = math.lerp((k - 1) / (float)samples, t1, (r0 + r1) * 0.5f);
+                    }
+                    if (!float.IsNaN(rootT))
+                    {
+                        float2 hit = MathUtils.Position(road.Bezier, rootT).xz;
+                        float axis = horizontal ? hit.x : hit.y;
+                        if (axis > lo + 0.01f && axis < hi - 0.01f)
+                        {
+                            float station = horizontal
+                                ? (axisEnd >= axisStart ? axis - axisStart : axisStart - axis)
+                                : (axisEnd >= axisStart ? axis - axisStart : axisStart - axis);
+                            result.Add(station);
                         }
                     }
                     prev = cur;
+                    prevF = curF;
                 }
             }
             if (result.Count > 1)
@@ -1965,7 +2107,7 @@ namespace CS2MCP
                 result.Sort();
                 for (int i = result.Count - 1; i > 0; i--)
                 {
-                    if (result[i] - result[i - 1] < 0.5f)
+                    if (result[i] - result[i - 1] < 0.25f)
                     {
                         result.RemoveAt(i);
                     }

@@ -912,3 +912,52 @@ C#）：
 - 收尾：测试 ledger `OverlapTest1..6` 已删除；游戏与 Steam 已关闭、设置已还原；
   未提交改动 `CS2MCP.Bridge/RequestHandlers.CityPlan.cs`、`RequestHandlers.Tunnel.cs`、
   `docs/research.md`、`docs/roadmap.md`。
+
+## 30. 全内置地图排查与修复（2026-12-29/30 实测）
+
+- 范围：CS2 全部 13 张内置地图（Sunshine Peninsula、Mountain Village、Delta、Fjords、Tampere、
+  Highlands、River Valley、Lakeland、Plains、Coast、Archipelago、Barrier Island、Corral Riches）。
+  每张新档解锁后跑全图生成，收集状态失败件与实跑 ledger 的节点重叠对（节点距离 < 两侧半宽和）。
+- 首轮结果：总失败 9 件（Delta 5、Fjords 1、Lakeland 1、Plains 1、Archipelago 1；类型
+  InvalidShape/OverlapExisting），节点重叠对 24 对，分布于 10 张地图（其中 River Valley 0）。
+- 修复：
+  1. **地形坡度密采样**：`AddCityEdge` 原只检查端点/中点 3 处坡度，改为沿边每 10 m 采样一次
+     `TerrainSlopeAt`；修复 Fjords/Lakeland 的 InvalidShape 及 Delta 部分边。
+  2. **既有普通路改为整边避让**：精确求既有路 Bezier 与网格线交点（48 段采样+24 次二分），并新增
+     `EdgeEndpointNearExistingRoad(10m)`；凡与既有快路相交或端点距其 <10 m 的网格边直接
+     `ExistingRoadBlocked`，不再切分接入。原因是既有路多弯道/节点贴近网格，切分后天然
+     `InvalidShape`/`OverlapExisting`，且接点会漂移产生近邻节点；修复 Delta/Archipelago 失败及
+     Delta/Archipelago 重叠对（`existingRoadJunctionTotal` 变为 0，既有路邻接平交暂不自动接入）。
+  3. **隧道 ramp/surface 邻障检查**：计划段中的 `surface`/`rampDown`/`rampUp` 与任意障碍物距离
+     小于“路半宽+障碍半宽+`obstacleClearance`”时拒绝该方案（`blockers=obstacleOverlap`），修复
+     Plains `tunnel:rail` rampUp 贴近高速导致的 InvalidShape。
+  4. **隧道分段修正**：`surface` 段按网格路口切分；非 surface 段仅 >195 m 时在街区间中点切分，
+     且切点距段端/相邻切点 <44 m 时跳过；切分后 ramp/tunnel 的 `E1/E2` 用绝对高程线性插值再
+     减新端点地形高度（避免地形起伏造成坡度跳变/InvalidShape）；`ComputeZones` 增加坡道高程
+     不得高于地形的保护。
+  5. **既有路切分跳过**：若端点切分距边端 <max(junctionClearance,20) 或相邻跨距 <同阈值，整边跳过。
+- 最终全量结果（13 张内置地图，默认 0.15 坡度 + 留距 44 m）：
+
+  | 地图 | 生成件数 | 失败 | 严格重叠对 | 超 0.25 m 重叠对 |
+  | --- | ---: | ---: | ---: | ---: |
+  | Sunshine Peninsula | 14105 | 0 | 0 | 0 |
+  | Mountain Village | 3924 | 0 | 0 | 0 |
+  | Delta | 7836 | 0 | 0 | 0 |
+  | Fjords | 4060 | 0 | 0 | 0 |
+  | Tampere | 15097 | 0 | 0 | 0 |
+  | Highlands | 7794 | 0 | 0 | 0 |
+  | River Valley | 11215 | 0 | 0 | 0 |
+  | Lakeland | 10111 | 0 | 0 | 0 |
+  | Plains | 7086 | 0 | 0 | 0 |
+  | Coast | 9617 | 0 | 0 | 0 |
+  | Archipelago | 2520 | 0 | 0 | 0 |
+  | Barrier Island | 9048 | 0 | 0 | 0 |
+  | Corral Riches | 18571 | 0 | 1 | 0 |
+
+  合计 120984 件全部成功、失败 0。唯一严格阈值项在 Corral Riches：节点距 31.99 m、
+  半宽和 32 m，差 0.01 m（游戏自身在坡道起点后 32 m 处切点产生的取整差，非实际重叠）。
+- 备份：`D:\CS2-Mod\CityMaker-bd97240-20261229-233032.zip`（修复前初版）与
+  `CityMaker-bd97240-20261230-001509.zip`（最终修复版）。
+- 收尾：测试 ledger 已全部删除（AllMap*/TestDelta4）；游戏与 Steam 已关闭、设置已还原；
+  未提交改动 `RequestHandlers.CityPlan.cs`、`RequestHandlers.Tunnel.cs`、
+  `docs/research.md`、`docs/roadmap.md`。
