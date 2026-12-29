@@ -682,3 +682,36 @@ C#）：
 - 验证（新档 `RemoveTest`）：局部 4 段批量生成 4/4 成功（批量 2 段 + 原生回退 2 段）；
   `POST /citymaker/regenerate` 返回 404；重复 `POST /citymaker/start` 返回 409
   “当前城市已生成过道路，请重开新地图再次生成”；C# 与 UI 构建通过；游戏与 Steam 已关闭、设置已还原。
+
+## 23. 失败件清零与隧道冲突策略收窄（2026-12-29 实测）
+
+- 全图失败归因（`FixTest1`，River Valley 新档）：批量 9737 件，成功 9717 / 失败 20；失败件中
+  18 件紧邻高速/铁路/输电线（距障碍中心线 0.5–17 m），并非与障碍相交：原先只按相交判
+  `HasObstacle`，近贴/近平行不挡边；1 件是既有路切分出的 14 m 短段
+  （`both ends snap to the same junction or segment`）；1 件是隧道端头 1.6 m 地面残段
+  （吸附后 2 m < 4 m）。
+- 改动：
+  - 障碍净距避让：`ObstacleEdge` 记录 `HalfWidth`（`NetGeometryData.m_DefaultWidth / 2`：铁路、
+    高速 6 m，高压线 15 m）与曲线包围盒；新增 `SegmentNearObstacle` 与
+    `CityGridEdge.ObstacleBlocked`，网格边与障碍曲线距离小于“新路半宽 + 障碍半宽 + 1.5 m”时挡边，
+    不再只判相交；统计新增 `counts.blockedObstacleNearby`。相交边仍走原隧道选点/下穿逻辑，未选中
+    的相交边仍计入 `blockedObstacle`。
+  - 既有路切分：`MinSurfacePieceLength = 20 m`，切分后不足 20 m 的地面件不生成（本图省掉 14 m 段）。
+  - 隧道端头残段：`MergeShortSurfaceEnds` 把短于 8 m 的首/尾 `surface` 段并入相邻 `rampDown` /
+    `rampUp`（本图 1.6 m 残段并入 rampUp）。
+  - 隧道冲突删边收窄（`TunnelConflictRemoved`）：从 `RampStart..RampEnd` 整个区段改为只在
+    下坡段 `[RampStart, TunnelStart)` 与上坡段 `(TunnelEnd, RampEnd]` 删除垂直网格边；深埋隧道段
+    上方垂直路保留，不再在此处产生断头。全图 12 条隧道走廊中 16 个深埋段顶点不再删边，坡道段
+    37 个顶点仍删边（去重后 `counts.tunnelConflictBreak = 66`，`conflictEdgesRemoved` 合计 70）。
+- 新档 `FixTest3` 仅规划统计（未建造，River Valley）：edges 26220，`pieceTotal = 9620`
+  （surface 9562 + 隧道件 58：surface 22 / rampDown 12 / tunnel 12 / rampUp 12）；counts：
+  `surface 9562, tunnelCorridor 78, tunnelConflictBreak 66, tunnelCrossing 17,
+  blockedObstacle 240, blockedObstacleNearby 126, blockedBuilding 23, blockedExistingRoad 5,
+  bigWater 1026, steep 15077`；`existingRoadJunctionTotal = 1`，`tunnelPlanTotal = 12`，
+  `tunnelPlanFailures = 32`。
+- 全图实跑（`FixTest2`）：`/citymaker/start` 提交 9620 件；日志 15:28:59.471 提交、
+  15:29:02.709 批量应用 9617 件 + 3 件原生回退、15:29:04.492 完成 = 约 **5.02 秒**；
+  **成功 9620 / 失败 0**，账本 9655；模拟恢复（paused=false，selectedSpeed=1.0）。
+- 连通性抽查（`/city/road-graph`，隧道中点 (-1965.6, -5500)）：垂直主路 x=-2000 的路段跨过
+  z=-5500 隧道走廊连续存在，不再在走廊处断开。
+- 备注：C# 构建通过；游戏与 Steam 已关闭、设置已还原，测试账本已删除。

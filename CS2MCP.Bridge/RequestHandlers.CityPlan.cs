@@ -47,6 +47,7 @@ namespace CS2MCP
             public bool TunnelConflictRemoved;
             public bool BuildingBlocked;
             public bool ExistingRoadBlocked;
+            public bool ObstacleBlocked;
         }
 
         private sealed class CityBuildingFootprint
@@ -103,6 +104,8 @@ namespace CS2MCP
             public TunnelPlanData Plan;
             public int ConflictEdgesRemoved;
         }
+
+        private const float MinSurfacePieceLength = 20f;
 
         private static bool IsMultipleOf(float value, int spacing)
         {
@@ -651,7 +654,9 @@ namespace CS2MCP
                         bool inside = false;
                         foreach (TunnelZone zone in tp.Zones)
                         {
-                            if (station >= zone.RampStart - 0.01f && station <= zone.RampEnd + 0.01f)
+                            bool inRampDown = station >= zone.RampStart - 0.01f && station < zone.TunnelStart - 0.01f;
+                            bool inRampUp = station > zone.TunnelEnd + 0.01f && station <= zone.RampEnd + 0.01f;
+                            if (inRampDown || inRampUp)
                             {
                                 inside = true;
                                 break;
@@ -723,7 +728,7 @@ namespace CS2MCP
             }
 
             int countSurface = 0, countTunnelCrossing = 0, countTunnelCorridor = 0, countTunnelConflict = 0;
-            int countBlockedObstacle = 0, countBlockedRiver = 0, countBlockedBuilding = 0, countBlockedExistingRoad = 0, countBigWater = 0, countSteep = 0;
+            int countBlockedObstacle = 0, countBlockedObstacleNearby = 0, countBlockedRiver = 0, countBlockedBuilding = 0, countBlockedExistingRoad = 0, countBigWater = 0, countSteep = 0;
             float lengthSurface = 0f, lengthTunnel = 0f;
             foreach (CityGridEdge edge in edges)
             {
@@ -765,6 +770,10 @@ namespace CS2MCP
                 else if (edge.HasRiver)
                 {
                     countBlockedRiver++;
+                }
+                else if (edge.ObstacleBlocked)
+                {
+                    countBlockedObstacleNearby++;
                 }
                 else
                 {
@@ -864,7 +873,7 @@ namespace CS2MCP
                 foreach (CityGridEdge edge in edges)
                 {
                     if (edge.BigWater || edge.Steep || edge.BuildingBlocked || edge.ExistingRoadBlocked
-                        || edge.TunnelReplaced || edge.TunnelConflictRemoved || edge.Selected
+                        || edge.ObstacleBlocked || edge.TunnelReplaced || edge.TunnelConflictRemoved || edge.Selected
                         || edge.HasObstacle || edge.HasRiver)
                     {
                         continue;
@@ -875,10 +884,16 @@ namespace CS2MCP
                     float from = 0f;
                     foreach (float split in splits)
                     {
-                        pieceResults.Add(MakeSurfacePiece(edge, from, split, length));
+                        if (split - from >= MinSurfacePieceLength)
+                        {
+                            pieceResults.Add(MakeSurfacePiece(edge, from, split, length));
+                        }
                         from = split;
                     }
-                    pieceResults.Add(MakeSurfacePiece(edge, from, length, length));
+                    if (length - from >= MinSurfacePieceLength)
+                    {
+                        pieceResults.Add(MakeSurfacePiece(edge, from, length, length));
+                    }
                 }
                 foreach (CityTunnelPlan cityPlan in tunnelPlans)
                 {
@@ -925,6 +940,7 @@ namespace CS2MCP
                     tunnelConflictBreak = countTunnelConflict,
                     tunnelCrossing = countTunnelCrossing,
                     blockedObstacle = countBlockedObstacle,
+                    blockedObstacleNearby = countBlockedObstacleNearby,
                     blockedRiver = countBlockedRiver,
                     blockedBuilding = countBlockedBuilding,
                     blockedExistingRoad = countBlockedExistingRoad,
@@ -1204,6 +1220,11 @@ namespace CS2MCP
             {
                 edge.ExistingRoadBlocked = true;
             }
+            if (obstacleEdges != null && obstacleEdges.Count > 0
+                && SegmentNearObstacle(x1, z1, x2, z2, RoadHalfWidthOf(line.Level), obstacleEdges))
+            {
+                edge.ObstacleBlocked = true;
+            }
             float a = horizontal ? x1 : z1;
             float b = horizontal ? x2 : z2;
             float lo = math.min(a, b);
@@ -1372,6 +1393,45 @@ namespace CS2MCP
                                 return true;
                             }
                         }
+                    }
+                    prev = cur;
+                }
+            }
+            return false;
+        }
+
+        private static bool SegmentNearObstacle(
+            float x1,
+            float z1,
+            float x2,
+            float z2,
+            float halfWidth,
+            List<ObstacleEdge> obstacles)
+        {
+            float2 a = new float2(x1, z1);
+            float2 b = new float2(x2, z2);
+            float minX = math.min(x1, x2);
+            float maxX = math.max(x1, x2);
+            float minZ = math.min(z1, z2);
+            float maxZ = math.max(z1, z2);
+            foreach (ObstacleEdge obstacle in obstacles)
+            {
+                float clearance = halfWidth + obstacle.HalfWidth + 1.5f;
+                if (obstacle.Max.x < minX - clearance || obstacle.Min.x > maxX + clearance
+                    || obstacle.Max.y < minZ - clearance || obstacle.Min.y > maxZ + clearance)
+                {
+                    continue;
+                }
+                float2 prev = MathUtils.Position(obstacle.Bezier, 0f).xz;
+                for (int k = 1; k <= 8; k++)
+                {
+                    float2 cur = MathUtils.Position(obstacle.Bezier, k / 8f).xz;
+                    float d = math.min(
+                        math.min(PointSegmentDistance(prev, a, b), PointSegmentDistance(cur, a, b)),
+                        math.min(PointSegmentDistance(a, prev, cur), PointSegmentDistance(b, prev, cur)));
+                    if (d < clearance)
+                    {
+                        return true;
                     }
                     prev = cur;
                 }

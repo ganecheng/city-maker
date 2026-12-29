@@ -26,6 +26,9 @@ namespace CS2MCP
             public string Prefab;
             public Bezier4x3 Bezier;
             public float Length;
+            public float HalfWidth;
+            public float2 Min;
+            public float2 Max;
             public Entity StartNode;
             public Entity EndNode;
         }
@@ -95,12 +98,27 @@ namespace CS2MCP
                     }
                     Game.Net.Curve curve = EntityManager.GetComponentData<Game.Net.Curve>(entity);
                     Game.Net.Edge edge = EntityManager.GetComponentData<Game.Net.Edge>(entity);
+                    float halfWidth = 8f;
+                    if (EntityManager.HasComponent<NetGeometryData>(prefabRef.m_Prefab))
+                    {
+                        NetGeometryData geometry = EntityManager.GetComponentData<NetGeometryData>(prefabRef.m_Prefab);
+                        if (geometry.m_DefaultWidth > 0.1f)
+                        {
+                            halfWidth = geometry.m_DefaultWidth * 0.5f;
+                        }
+                    }
+                    Bezier4x3 bezier = curve.m_Bezier;
+                    float2 min = math.min(math.min(bezier.a.xz, bezier.b.xz), math.min(bezier.c.xz, bezier.d.xz));
+                    float2 max = math.max(math.max(bezier.a.xz, bezier.b.xz), math.max(bezier.c.xz, bezier.d.xz));
                     result.Add(new ObstacleEdge
                     {
                         Kind = kind,
                         Prefab = prefab.name,
-                        Bezier = curve.m_Bezier,
+                        Bezier = bezier,
                         Length = curve.m_Length,
+                        HalfWidth = halfWidth,
+                        Min = min,
+                        Max = max,
                         StartNode = edge.m_Start,
                         EndNode = edge.m_End,
                     });
@@ -556,7 +574,41 @@ namespace CS2MCP
                 cursor = zone.RampEnd;
             }
             AddPlanSurfaceSegments(plan.Segments, a, dir, cursor, routeLength);
+            MergeShortSurfaceEnds(plan.Segments);
             return plan;
+        }
+
+        private const float kShortSurfaceMerge = 8f;
+
+        private static void MergeShortSurfaceEnds(List<TunnelPlanSegment> segments)
+        {
+            if (segments.Count >= 2
+                && segments[0].Role == "surface"
+                && segments[0].Length < kShortSurfaceMerge
+                && segments[1].Role == "rampDown")
+            {
+                TunnelPlanSegment shortSeg = segments[0];
+                TunnelPlanSegment ramp = segments[1];
+                ramp.X1 = shortSeg.X1;
+                ramp.Z1 = shortSeg.Z1;
+                ramp.E1 = shortSeg.E1;
+                ramp.Length += shortSeg.Length;
+                segments.RemoveAt(0);
+            }
+            int last = segments.Count - 1;
+            if (segments.Count >= 2
+                && segments[last].Role == "surface"
+                && segments[last].Length < kShortSurfaceMerge
+                && segments[last - 1].Role == "rampUp")
+            {
+                TunnelPlanSegment shortSeg = segments[last];
+                TunnelPlanSegment ramp = segments[last - 1];
+                ramp.X2 = shortSeg.X2;
+                ramp.Z2 = shortSeg.Z2;
+                ramp.E2 = shortSeg.E2;
+                ramp.Length += shortSeg.Length;
+                segments.RemoveAt(last);
+            }
         }
 
         private static void AddPlanSurfaceSegments(List<TunnelPlanSegment> segments, float2 a, float2 dir, float from, float to)
