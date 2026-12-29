@@ -201,6 +201,8 @@ namespace CS2MCP
             public float WaterDepth = float.NaN;
             public float MergeGap = float.NaN;
             public float MaxRouteLength = float.NaN;
+            public float JunctionClearance = float.NaN;
+            public float JunctionSpacing = float.NaN;
         }
 
         private sealed class TunnelPlanSegment
@@ -258,6 +260,8 @@ namespace CS2MCP
             if (request.TryGetFloat("maxGrade", out v)) options.MaxGrade = v;
             if (request.TryGetFloat("waterDepth", out v)) options.WaterDepth = v;
             if (request.TryGetFloat("mergeGap", out v)) options.MergeGap = v;
+            if (request.TryGetFloat("junctionClearance", out v)) options.JunctionClearance = v;
+            if (request.TryGetFloat("junctionSpacing", out v)) options.JunctionSpacing = v;
             TunnelPlanData plan = ComputeTunnelPlan(prefabName, x1, z1, x2, z2, options, CollectObstacleEdges());
             if (plan.ErrorCode != 0)
             {
@@ -420,6 +424,12 @@ namespace CS2MCP
                 ? math.max(0.05f, options.WaterDepth)
                 : 0.5f;
             float requiredDepth = limit * 3f + margin;
+            float junctionClearance = options != null && !float.IsNaN(options.JunctionClearance)
+                ? math.clamp(options.JunctionClearance, 0f, 200f)
+                : 0f;
+            float junctionSpacing = options != null && !float.IsNaN(options.JunctionSpacing) && options.JunctionSpacing > 0.5f
+                ? options.JunctionSpacing
+                : 0f;
             float nominalRamp = requiredDepth / grade;
             float defaultMergeGap = math.max(60f, nominalRamp * 2f + 40f);
             float mergeGap = options != null && !float.IsNaN(options.MergeGap) ? math.max(0f, options.MergeGap) : defaultMergeGap;
@@ -530,7 +540,8 @@ namespace CS2MCP
             string planError = null;
             for (int attempt = 0; attempt <= intervals.Count + 1; attempt++)
             {
-                zones = ComputeZones(intervals, heights, step, routeLength, requiredDepth, portalMargin, grade, out planError);
+                zones = ComputeZones(intervals, heights, step, routeLength, requiredDepth, portalMargin, grade,
+                    junctionClearance, junctionSpacing, out planError);
                 if (zones == null)
                 {
                     break;
@@ -670,14 +681,65 @@ namespace CS2MCP
             float requiredDepth,
             float portalMargin,
             float grade,
+            float junctionClearance,
+            float junctionSpacing,
             out string error)
         {
             error = null;
             var zones = new List<TunnelZone>();
             foreach (ObstacleHit interval in intervals)
             {
-                float tunnelStart = math.clamp(interval.IntervalStart - portalMargin, 0f, routeLength);
-                float tunnelEnd = math.clamp(interval.IntervalEnd + portalMargin, 0f, routeLength);
+                float tunnelStart;
+                float tunnelEnd;
+                if (junctionClearance > 0.01f && junctionSpacing > 0.01f)
+                {
+                    // TunnelStart/TunnelEnd are portal road nodes too; keep them clear of
+                    // grid junctions so portal/shoulder geometry does not overlap the
+                    // crossing road at a junction.
+                    tunnelStart = float.NaN;
+                    for (float margin = portalMargin; margin <= portalMargin + junctionSpacing * 2f; margin += 2f)
+                    {
+                        float station = interval.IntervalStart - margin;
+                        if (station < 0f)
+                        {
+                            break;
+                        }
+                        if (AwayFromJunction(station, junctionSpacing, junctionClearance))
+                        {
+                            tunnelStart = station;
+                            break;
+                        }
+                    }
+                    if (float.IsNaN(tunnelStart))
+                    {
+                        error = $"not enough room before the obstacle at station {Round3(interval.Station)} m for a tunnel portal clear of junctions";
+                        return null;
+                    }
+                    tunnelEnd = float.NaN;
+                    for (float margin = portalMargin; margin <= portalMargin + junctionSpacing * 2f; margin += 2f)
+                    {
+                        float station = interval.IntervalEnd + margin;
+                        if (station > routeLength)
+                        {
+                            break;
+                        }
+                        if (AwayFromJunction(station, junctionSpacing, junctionClearance))
+                        {
+                            tunnelEnd = station;
+                            break;
+                        }
+                    }
+                    if (float.IsNaN(tunnelEnd))
+                    {
+                        error = $"not enough room after the obstacle at station {Round3(interval.Station)} m for a tunnel portal clear of junctions";
+                        return null;
+                    }
+                }
+                else
+                {
+                    tunnelStart = math.clamp(interval.IntervalStart - portalMargin, 0f, routeLength);
+                    tunnelEnd = math.clamp(interval.IntervalEnd + portalMargin, 0f, routeLength);
+                }
                 if (tunnelEnd - tunnelStart < 2f)
                 {
                     error = "tunnel zone is too short";
@@ -698,7 +760,7 @@ namespace CS2MCP
                 for (float s = tunnelStart - 2f; s >= 0f; s -= 2f)
                 {
                     float distance = tunnelStart - s;
-                    if (distance < 8f)
+                    if (distance < 8f || !AwayFromJunction(s, junctionSpacing, junctionClearance))
                     {
                         continue;
                     }
@@ -719,7 +781,7 @@ namespace CS2MCP
                 for (float s = tunnelEnd + 2f; s <= routeLength; s += 2f)
                 {
                     float distance = s - tunnelEnd;
-                    if (distance < 8f)
+                    if (distance < 8f || !AwayFromJunction(s, junctionSpacing, junctionClearance))
                     {
                         continue;
                     }
@@ -748,6 +810,20 @@ namespace CS2MCP
                 });
             }
             return zones;
+        }
+
+        private static bool AwayFromJunction(float station, float spacing, float clearance)
+        {
+            if (clearance <= 0.01f || spacing <= 0.01f)
+            {
+                return true;
+            }
+            float mod = station % spacing;
+            if (mod < 0f)
+            {
+                mod += spacing;
+            }
+            return math.min(mod, spacing - mod) >= clearance - 0.001f;
         }
 
         private static float Round3(float value)

@@ -48,6 +48,7 @@ namespace CS2MCP
             public bool BuildingBlocked;
             public bool ExistingRoadBlocked;
             public bool ObstacleBlocked;
+            public bool WaterBankBlocked;
         }
 
         private sealed class CityBuildingFootprint
@@ -106,6 +107,117 @@ namespace CS2MCP
         }
 
         private const float MinSurfacePieceLength = 20f;
+        private const float MaxTunnelPieceLength = 195f;
+
+        private static void AddTunnelSegmentPieces(
+            List<object> pieceResults,
+            string group,
+            string prefabName,
+            TunnelPlanSegment seg,
+            List<CityGridLine> xLines,
+            List<CityGridLine> zLines)
+        {
+            bool horizontal = math.abs(seg.Z2 - seg.Z1) <= math.abs(seg.X2 - seg.X1);
+            float a0 = horizontal ? seg.X1 : seg.Z1;
+            float a1 = horizontal ? seg.X2 : seg.Z2;
+            if (math.abs(a1 - a0) < 0.01f)
+            {
+                return;
+            }
+            float lo = math.min(a0, a1);
+            float hi = math.max(a0, a1);
+            var rawCuts = new List<float>();
+            if (horizontal)
+            {
+                if (seg.Role == "surface")
+                {
+                    for (int i = 0; i < xLines.Count; i++)
+                    {
+                        float c = xLines[i].Coord;
+                        if (c > lo + 0.01f && c < hi - 0.01f)
+                        {
+                            rawCuts.Add(c);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                if (seg.Role == "surface")
+                {
+                    for (int i = 0; i < zLines.Count; i++)
+                    {
+                        float c = zLines[i].Coord;
+                        if (c > lo + 0.01f && c < hi - 0.01f)
+                        {
+                            rawCuts.Add(c);
+                        }
+                    }
+                }
+            }
+            var cuts = new List<float> { lo };
+            foreach (float c in rawCuts)
+            {
+                AddTunnelCut(cuts, c);
+            }
+            AddTunnelCut(cuts, hi);
+            for (int i = 0; i + 1 < cuts.Count; i++)
+            {
+                float c1 = cuts[i];
+                float c2 = cuts[i + 1];
+                float t1 = (c1 - a0) / (a1 - a0);
+                float t2 = (c2 - a0) / (a1 - a0);
+                float x1 = horizontal ? c1 : seg.X1;
+                float z1 = horizontal ? seg.Z1 : c1;
+                float x2 = horizontal ? c2 : seg.X2;
+                float z2 = horizontal ? seg.Z2 : c2;
+                float e1 = math.lerp(seg.E1, seg.E2, t1);
+                float e2 = math.lerp(seg.E1, seg.E2, t2);
+                pieceResults.Add(new
+                {
+                    group,
+                    role = seg.Role,
+                    prefab = prefabName,
+                    x1 = Round3(x1),
+                    z1 = Round3(z1),
+                    x2 = Round3(x2),
+                    z2 = Round3(z2),
+                    e1 = Round3(e1),
+                    e2 = Round3(e2),
+                    length = Round3(c2 - c1),
+                });
+            }
+        }
+
+        private static void AddTunnelCut(List<float> cuts, float c)
+        {
+            float prev = cuts[cuts.Count - 1];
+            float len = c - prev;
+            if (len <= 0.01f)
+            {
+                return;
+            }
+            if (len > MaxTunnelPieceLength)
+            {
+                int parts = (int)math.ceil(len / MaxTunnelPieceLength);
+                for (int k = 1; k < parts; k++)
+                {
+                    cuts.Add(prev + len * k / parts);
+                }
+            }
+            cuts.Add(c);
+        }
+
+        private static int GcdInt(int a, int b)
+        {
+            while (b != 0)
+            {
+                int t = a % b;
+                a = b;
+                b = t;
+            }
+            return a < 0 ? -a : a;
+        }
 
         private static bool IsMultipleOf(float value, int spacing)
         {
@@ -234,9 +346,17 @@ namespace CS2MCP
             bool allowSteepCorridor = request.TryGetBool("allowSteepCorridor", out bool rawAllowSteepCorridor) && rawAllowSteepCorridor;
             float buildingClearance = request.TryGetFloat("buildingClearance", out float rawClearance) ? math.clamp(rawClearance, 0f, 20f) : 2f;
             bool avoidBuildings = !request.TryGetBool("avoidBuildings", out bool rawAvoidBuildings) || rawAvoidBuildings;
+            float junctionClearance = request.TryGetFloat("junctionClearance", out float rawJunctionClearance) ? math.clamp(rawJunctionClearance, 0f, 100f) : 44f;
+            float edgeMargin = request.TryGetFloat("edgeMargin", out float rawEdgeMargin) ? math.clamp(rawEdgeMargin, 0f, 1000f) : 125f;
+            float obstacleClearance = request.TryGetFloat("obstacleClearance", out float rawObstacleClearance) ? math.clamp(rawObstacleClearance, 0f, 100f) : 8f;
+            float riverBankClearance = request.TryGetFloat("riverBankClearance", out float rawRiverBankClearance) ? math.clamp(rawRiverBankClearance, 0f, 100f) : 8f;
 
-            List<CityGridLine> xLines = BuildCityLines(minX, maxX, primary, secondary, local);
-            List<CityGridLine> zLines = BuildCityLines(minZ, maxZ, primary, secondary, local);
+            float lineMinX = minX <= -mapHalf + 0.01f ? -mapHalf + edgeMargin : minX;
+            float lineMaxX = maxX >= mapHalf - 0.01f ? mapHalf - edgeMargin : maxX;
+            float lineMinZ = minZ <= -mapHalf + 0.01f ? -mapHalf + edgeMargin : minZ;
+            float lineMaxZ = maxZ >= mapHalf - 0.01f ? mapHalf - edgeMargin : maxZ;
+            List<CityGridLine> xLines = BuildCityLines(lineMinX, lineMaxX, primary, secondary, local);
+            List<CityGridLine> zLines = BuildCityLines(lineMinZ, lineMaxZ, primary, secondary, local);
             if (xLines.Count < 2 || zLines.Count < 2)
             {
                 return BridgeResponse.Error(400, "region needs at least two grid lines per axis");
@@ -444,7 +564,8 @@ namespace CS2MCP
                     float x1 = xLines[i].Coord;
                     float x2 = xLines[i + 1].Coord;
                     var edge = AddCityEdge(edges, candidates, x1, line.Coord, x2, line.Coord, line, runs, true,
-                        heightData, obstacleEdges, edgeCorridor, maxTerrainSlope, buildings, existingRoads);
+                        heightData, obstacleEdges, edgeCorridor, maxTerrainSlope, buildings, existingRoads,
+                        obstacleClearance, riverBankClearance);
                     ClassifyEdgeAgainstObstacles(edge, candidates, obstacleEdges, edgeCorridor, x1, line.Coord, x2, line.Coord);
                 }
             }
@@ -457,7 +578,8 @@ namespace CS2MCP
                     float z1 = zLines[j].Coord;
                     float z2 = zLines[j + 1].Coord;
                     var edge = AddCityEdge(edges, candidates, line.Coord, z1, line.Coord, z2, line, runs, false,
-                        heightData, obstacleEdges, edgeCorridor, maxTerrainSlope, buildings, existingRoads);
+                        heightData, obstacleEdges, edgeCorridor, maxTerrainSlope, buildings, existingRoads,
+                        obstacleClearance, riverBankClearance);
                     ClassifyEdgeAgainstObstacles(edge, candidates, obstacleEdges, edgeCorridor, line.Coord, z1, line.Coord, z2);
                 }
             }
@@ -556,7 +678,24 @@ namespace CS2MCP
             int xIntervals = xLines.Count - 1;
             int zIntervals = zLines.Count - 1;
             int verticalEdgeOffset = zLines.Count * xIntervals;
-            var tunnelOptions = new TunnelOptions { WaterDepth = waterDepth, MaxRouteLength = 3200f };
+            int gridStep = 0;
+            foreach (int spacing in new[] { primary, secondary, local })
+            {
+                if (spacing > 0)
+                {
+                    gridStep = gridStep == 0 ? spacing : GcdInt(gridStep, spacing);
+                }
+            }
+            if (gridStep <= 0)
+            {
+                gridStep = 125;
+            }
+            var tunnelOptions = new TunnelOptions
+            {
+                WaterDepth = waterDepth,
+                MaxRouteLength = 3200f,
+                JunctionSpacing = gridStep,
+            };
             var tunnelPlans = new List<CityTunnelPlan>();
             var tunnelFailures = new List<object>();
             var tunnelFailureBlockerCounts = new SortedDictionary<string, int>();
@@ -736,6 +875,7 @@ namespace CS2MCP
                         rx2 = crossingEdge.X1;
                         rz2 = routeEndCoord;
                     }
+                    tunnelOptions.JunctionClearance = math.max(junctionClearance, RoadHalfWidthOf(crossingEdge.Level) * 2f);
                     TunnelPlanData tp = ComputeTunnelPlan(crossingEdge.Prefab, rx1, rz1, rx2, rz2, tunnelOptions, obstacleEdges);
                     if (tp.ErrorCode != 0)
                     {
@@ -871,7 +1011,7 @@ namespace CS2MCP
             }
 
             int countSurface = 0, countTunnelCrossing = 0, countTunnelCorridor = 0, countTunnelConflict = 0;
-            int countBlockedObstacle = 0, countBlockedObstacleNearby = 0, countBlockedRiver = 0, countBlockedBuilding = 0, countBlockedExistingRoad = 0, countBigWater = 0, countSteep = 0;
+            int countBlockedObstacle = 0, countBlockedObstacleNearby = 0, countBlockedWaterBank = 0, countBlockedRiver = 0, countBlockedBuilding = 0, countBlockedExistingRoad = 0, countBigWater = 0, countSteep = 0;
             float lengthSurface = 0f, lengthTunnel = 0f;
             foreach (CityGridEdge edge in edges)
             {
@@ -917,6 +1057,10 @@ namespace CS2MCP
                 else if (edge.ObstacleBlocked)
                 {
                     countBlockedObstacleNearby++;
+                }
+                else if (edge.WaterBankBlocked)
+                {
+                    countBlockedWaterBank++;
                 }
                 else
                 {
@@ -1016,13 +1160,29 @@ namespace CS2MCP
                 foreach (CityGridEdge edge in edges)
                 {
                     if (edge.BigWater || edge.Steep || edge.BuildingBlocked || edge.ExistingRoadBlocked
-                        || edge.ObstacleBlocked || edge.TunnelReplaced || edge.TunnelConflictRemoved || edge.Selected
-                        || edge.HasObstacle || edge.HasRiver)
+                        || edge.ObstacleBlocked || edge.WaterBankBlocked || edge.TunnelReplaced
+                        || edge.TunnelConflictRemoved || edge.Selected || edge.HasObstacle || edge.HasRiver)
                     {
                         continue;
                     }
                     float length = math.distance(new float2(edge.X1, edge.Z1), new float2(edge.X2, edge.Z2));
                     List<float> splits = FindExistingRoadCrossings(edge, existingRoads);
+                    float minJunctionGap = math.max(junctionClearance, MinSurfacePieceLength);
+                    bool nearJunctionSplit = false;
+                    foreach (float split in splits)
+                    {
+                        if (split < minJunctionGap || length - split < minJunctionGap)
+                        {
+                            nearJunctionSplit = true;
+                            break;
+                        }
+                    }
+                    if (nearJunctionSplit)
+                    {
+                        // Splitting this close to a grid vertex would leave two nodes
+                        // whose junction/shoulder geometry overlaps; skip the whole edge.
+                        continue;
+                    }
                     existingRoadJunctionCount += splits.Count;
                     float from = 0f;
                     foreach (float split in splits)
@@ -1044,19 +1204,7 @@ namespace CS2MCP
                     string group = "tunnel:" + cityPlan.Crossing.Kind;
                     foreach (TunnelPlanSegment seg in cityPlan.Plan.Segments)
                     {
-                        pieceResults.Add(new
-                        {
-                            group,
-                            role = seg.Role,
-                            prefab = prefabName,
-                            x1 = Round3(seg.X1),
-                            z1 = Round3(seg.Z1),
-                            x2 = Round3(seg.X2),
-                            z2 = Round3(seg.Z2),
-                            e1 = Round3(seg.E1),
-                            e2 = Round3(seg.E2),
-                            length = Round3(seg.Length),
-                        });
+                        AddTunnelSegmentPieces(pieceResults, group, prefabName, seg, xLines, zLines);
                     }
                 }
             }
@@ -1075,7 +1223,7 @@ namespace CS2MCP
                     edges = edges.Count,
                     prefabs = new { primary = "Large Road", secondary = "Medium Road", local = "Small Road" },
                 },
-                parameters = new { maxTerrainSlope, waterDepth, maxWaterWidth, crossingSpacing, sampleStep, buildingClearance, avoidBuildings, allowSteepCorridor },
+                parameters = new { maxTerrainSlope, waterDepth, maxWaterWidth, crossingSpacing, sampleStep, buildingClearance, avoidBuildings, allowSteepCorridor, junctionClearance, edgeMargin, obstacleClearance, riverBankClearance },
                 counts = new
                 {
                     surface = countSurface,
@@ -1084,6 +1232,7 @@ namespace CS2MCP
                     tunnelCrossing = countTunnelCrossing,
                     blockedObstacle = countBlockedObstacle,
                     blockedObstacleNearby = countBlockedObstacleNearby,
+                    blockedWaterBank = countBlockedWaterBank,
                     blockedRiver = countBlockedRiver,
                     blockedBuilding = countBlockedBuilding,
                     blockedExistingRoad = countBlockedExistingRoad,
@@ -1341,7 +1490,9 @@ namespace CS2MCP
             int[] edgeCorridor,
             float maxTerrainSlope,
             List<CityBuildingFootprint> buildings,
-            List<CityExistingRoad> existingRoads)
+            List<CityExistingRoad> existingRoads,
+            float obstacleClearance,
+            float riverBankClearance)
         {
             var edge = new CityGridEdge
             {
@@ -1366,7 +1517,7 @@ namespace CS2MCP
                 edge.ExistingRoadBlocked = true;
             }
             if (obstacleEdges != null && obstacleEdges.Count > 0
-                && SegmentNearObstacle(x1, z1, x2, z2, RoadHalfWidthOf(line.Level), obstacleEdges))
+                && SegmentNearObstacle(x1, z1, x2, z2, RoadHalfWidthOf(line.Level), obstacleEdges, obstacleClearance))
             {
                 edge.ObstacleBlocked = true;
             }
@@ -1374,10 +1525,15 @@ namespace CS2MCP
             float b = horizontal ? x2 : z2;
             float lo = math.min(a, b);
             float hi = math.max(a, b);
+            float bankPadding = RoadHalfWidthOf(line.Level) + riverBankClearance;
             foreach (CityWaterRun run in runs)
             {
                 if (run.End <= lo || run.Start >= hi)
                 {
+                    if (riverBankClearance > 0f && run.End + bankPadding > lo && run.Start - bankPadding < hi)
+                    {
+                        edge.WaterBankBlocked = true;
+                    }
                     continue;
                 }
                 if (run.IsBig)
@@ -1593,7 +1749,8 @@ namespace CS2MCP
             float x2,
             float z2,
             float halfWidth,
-            List<ObstacleEdge> obstacles)
+            List<ObstacleEdge> obstacles,
+            float margin)
         {
             float2 a = new float2(x1, z1);
             float2 b = new float2(x2, z2);
@@ -1603,7 +1760,7 @@ namespace CS2MCP
             float maxZ = math.max(z1, z2);
             foreach (ObstacleEdge obstacle in obstacles)
             {
-                float clearance = halfWidth + obstacle.HalfWidth + 1.5f;
+                float clearance = halfWidth + obstacle.HalfWidth + margin;
                 if (obstacle.Max.x < minX - clearance || obstacle.Min.x > maxX + clearance
                     || obstacle.Max.y < minZ - clearance || obstacle.Min.y > maxZ + clearance)
                 {

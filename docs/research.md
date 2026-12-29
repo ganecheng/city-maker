@@ -817,3 +817,98 @@ C#）：
   B2 坡道冲突策略（按覆土深度收窄/跨线桥）完成后再转正复测。
 - 收尾：C# 构建通过；测试城市 `SteepFix1/2` ledger 已删除；游戏与 Steam 已关闭、设置已还原；
   未提交改动 `CS2MCP.Bridge/RequestHandlers.CityPlan.cs`、`docs/research.md` §26、`docs/roadmap.md`。
+
+## 27. 交叉口/障碍/地图边缘留距规则（2026-12-29 实测）
+
+- 新规则：
+  - 隧道两端坡道与路面连接点（`RampStart` / `RampEnd`）离最近的网格交叉口至少留出连接距离，
+    避免隧道/坡道肩部延伸到路口；
+  - 道路遇到高速公路、铁路、输电线、河流、地图边缘时留出足够净距，避免不必要的贴边/自动连接。
+- 实现：
+  - 隧道（`RequestHandlers.Tunnel.cs`）：`TunnelOptions` 新增 `JunctionClearance`（默认 0/关闭）与
+    `JunctionSpacing`；`ComputeZones` 选 `RampStart` / `RampEnd` 时跳过距相邻网格顶点小于
+    `JunctionClearance` 的站点（`AwayFromJunction`），从而自动加长引道/展开走廊，避免坡道端紧贴路口。
+  - 城市规划（`RequestHandlers.CityPlan.cs`）新增参数与默认值：
+    - `junctionClearance = 30`（实际取 `max(30, 路宽)`：Large 32 / Medium 30 / Small 30 m）；
+      `junctionSpacing` 取各轴间距 gcd（默认 125 m）；
+    - `edgeMargin = 125`：网格线限制在地图边缘内缩后范围，默认线数 `115×115 → 113×113`，
+      边数 `26220 → 25312`，最外圈网格线从 ±7125 退到 ±7000（距地图边界 ±7168 实际 168 m）；
+    - `obstacleClearance = 8`：原 `SegmentNearObstacle` 硬编码 1.5 m 改为可配净距；
+      默认 `blockedObstacleNearby 119 → 169`（`obstacleClearance=0` 对比）；
+    - `riverBankClearance = 8`：临水而非跨水的边记为 `WaterBankBlocked` 并输出
+      `blockedWaterBank`（River Valley 实测该计数为 0，因临水边多为陡坡/大水域/障碍已先挡）。
+  - 以上参数均进入 `/plan/city` 的 `parameters`，可按需覆盖查询。
+- 规划实测（新档 `ClearTest1`，默认 0.15 + 备选选点，未建造）：
+  - `grid 113x113, edges 25312`；`surface=11352, tunnelCorridor=179, tunnelConflictBreak=173,
+    tunnelCrossing=7`；`steep=12151, bigWater=1011, blockedObstacle=242,
+    blockedObstacleNearby=169, blockedWaterBank=0, blockedBuilding=23, blockedExistingRoad=5`；
+    `selected=46, tunnelPlanTotal=23, tunnelPlanFailures=22`（全部 steep，与加净距前数量相同）。
+  - 23 条隧道计划的 46 个坡道端点到最近 125 m 网格顶点距离最小 **30.3 m**（全部 ≥30 m）。
+  - 对照（关闭净距）：`junctionClearance=0` 时冲突删边 167→173（+6 条，因坡道移动），
+    `obstacleClearance=0` 时 `blockedObstacleNearby 119`、surface 11402。
+- 全图实跑（`ClearTest1`）：**11467 件成功 11467 / 失败 0**（surface 11352 + 隧道件 115），
+  ledger 11564；日志 21:25:02.291 → 21:25:07.897 约 **5.61 秒**（批量 11464 + 原生回退 3）。
+- 收尾：C#/UI 构建通过；测试 ledger `ClearTest1` 已删除；游戏与 Steam 已关闭、设置已还原；
+  未提交改动 `CS2MCP.Bridge/RequestHandlers.CityPlan.cs`、`RequestHandlers.Tunnel.cs`、
+  `docs/research.md` §27、`docs/roadmap.md`。
+
+## 28. 坡道—路口路肩重叠归因与连接留距修正（2026-12-29 实测）
+
+- 复现与定位：现有 `junctionClearance` 默认 30 m、实际按 `max(30, 隧道道路宽)` 取
+  Large 32 / Medium 30 / Small 30 m，且只按“隧道所在道路宽度”判定，**没有考虑路口横向道路半宽与
+  路肩/节点过渡余量**。新档 `ClearTest1` 规划中：
+  - 23 条隧道计划共 46 个坡道端点，到最近网格路口最小 30.3 m；
+  - 按“隧道半宽 + 横向道路半宽”统计，13 个端点的富余 <8 m，最小富余仅 **3.0 m**
+    （Medium 隧道 24 m 宽接 Large 横向路 32 m 宽，端点距路口 31.0 m 时，半宽和已达 28 m），
+    另有 4.0–4.7 m（Large 隧道接 Medium 路口）；
+  - 隧道/坡道连接段实际是短边（例如 Medium 路线 (-2000,-1750)->(-875,-1750) 的 `rampUp`
+    到 x=-1250 路口只有 32.1 m），节点两侧路肩边界在 32 m 间距内重叠，表现为路上路肩伸进路口。
+  - 另：`portalMargin = max(20, 1.5×路宽+10)`（Large58 / Medium46 / Small34）、障碍净距 8 m、
+    河岸 8 m、地图边缘 125 m（最外线 ±7000）与本次重叠无直接关系。
+- 修正：默认 `junctionClearance` 30 → **44 m**（= Large 半宽 16 + 横向 Large 半宽 16 + 12 m
+  路肩/节点过渡余量；仍取 `max(44, 道路宽)`），坡道端点会被推到距路口至少 44 m 处。
+- 规划对比（新档 `PlanClear2`，同图同档）：
+  - `jc=30`：`surface=11352, tunnelCorridor=179, conflict=173, plans=23, failures=23`；
+  - `jc=36/40/44/48`：`surface=11345, tunnelCorridor=181, conflict=178, plans=23, failures=23`
+    （增加留距几乎不损隧道计划，冲突删边仅 +5）；`jc=56/60` 时冲突 183。
+- 实跑验证（`PlanClear2` 以 `junctionClearance=44` 启动）：**11460 件成功 11460 / 失败 0**，
+  ledger 11563；日志 22:00:00.612 → 22:00:05.708 约 **5.10 秒**（批量 11457 + 原生回退 3）。
+- 收尾：默认值已写入 `CityPlan.cs` 并重新构建部署；测试 ledger `Inspect1` / `PlanClear2` 已删除；
+  游戏与 Steam 已关闭、设置已还原；未提交改动 4 个文件（`CityPlan.cs`、`Tunnel.cs`、
+  `docs/research.md`、`docs/roadmap.md`）。
+
+## 29. “物体重叠”根因：洞口净距与长隧道分段（2026-12-29 实测）
+
+- 现象：路口/隧道附近仍出现异常，游戏提示“物体重叠”。用实跑 ledger 的实际起止坐标做
+  节点间距检查（两节点距离 < 两侧路半宽和即判定重叠），初版 `OverlapTest1` 有 15 对。
+- 根因一：上一轮 44 m `junctionClearance` 只约束 `RampStart/RampEnd`，**没有约束洞口节点
+  `TunnelStart/TunnelEnd`**。实测 23 条隧道两端 92 个分界点中 31 个距网格路口 <44 m、
+  10 个 <10 m（最近 1.0 m、4.0 m、4.6 m、5.9 m、6.6 m…）。这些洞口节点落在路口旁，
+  与十字路口节点重叠。
+  - 修复（`Tunnel.cs` `ComputeZones`）：`TunnelStart`/`TunnelEnd` 也按同一 `AwayFromJunction`
+    向障碍两侧外推（增大 effective portal margin，每次 2 m，最多 `portalMargin + 2×spacing`），
+    放不下则由走廊扩展/备选选点处理。修复后 80 个分界点全部 ≥44 m。
+  - 代价：规划隧道计划 23→20、失败 22→25、`tunnelConflictBreak` 178→157（更少坡道断头）。
+- 根因二（剩余 9 对的主因）：**游戏单条道路边上限 200 m**（prefab `segmentLength.max=200`），
+  而隧道规划把很长的 `surface` 段作为单个 NetCourse 提交；游戏自动按 ≤200 m 平均切分，
+  切点随机落在路口附近：
+  - 例：route `(1000,2500)->(2375,2500)` 的 surface 1000→1572.232（572.2 m）被游戏自动切成
+    192 / 188 / 192 m，节点落在 1192、**1380**，而该处网格路口在 x=1375（仅差 5 m）；
+  - 同类：1134 vs 1125（9 m）、1514 vs 1500（14 m）、1144 vs 1125（19 m）、1229 vs 1250（21 m）、
+    1104 vs 1125（21 m）、1795.2 vs 1812.5（17.3 m）等，均产生两个邻近节点/路肩重叠。
+  - 修复（`CityPlan.cs` 出件阶段 `AddTunnelSegmentPieces`）：
+    - `surface` 段按经过的网格路口坐标主动切分（洞口端 44 m 净距 + 网格间距 125 m，切后每段
+      ≥44 m），保证 ground 段在真实路口节点与横向网格路相接；
+    - 非 surface 段（`rampDown`/`tunnel`/`rampUp`）仅当长度 >195 m 时**等长**切分
+      （`ceil(len/195)` 段，每段 ≥97.5 m），不再用中点切分，避免短段/节点过近；
+    - 既有路切分距边端点 < `max(junctionClearance, MinSurfacePieceLength)` 时整条网格边跳过，
+      消除剩余的 `(-750,0)` 与既有路切分点 `(-750,13.6)` 13.6 m 重叠对。
+- 验证（新档 `OverlapTest6`，默认参数 junctionClearance=44）：
+  - **11537 件成功 11537 / 失败 0**，ledger 11581，日志 22:36:38.818→22:36:44.218 ≈ **5.40 秒**
+    （批量 11535 + 原生回退 2）；
+  - 实际路网节点重叠对（距离<半宽和）：15 →（洞口修复后）9 → **0**；
+  - 抽查原先 1229 vs 1250 的错位路口：`(1250,-2500)` 现在是 4 路共享节点（node 73866），
+    Large Road 1125→1250→1329.4 与 Medium Road 竖路正确相接。
+- 收尾：测试 ledger `OverlapTest1..6` 已删除；游戏与 Steam 已关闭、设置已还原；
+  未提交改动 `CS2MCP.Bridge/RequestHandlers.CityPlan.cs`、`RequestHandlers.Tunnel.cs`、
+  `docs/research.md`、`docs/roadmap.md`。
