@@ -223,7 +223,7 @@ namespace CS2MCP
             {
                 return BridgeResponse.Error(400, "region is empty: require minX < maxX and minZ < maxZ");
             }
-            float maxTerrainSlope = request.TryGetFloat("maxTerrainSlope", out float rawSlope) ? math.clamp(rawSlope, 0.02f, 0.5f) : 0.12f;
+            float maxTerrainSlope = request.TryGetFloat("maxTerrainSlope", out float rawSlope) ? math.clamp(rawSlope, 0.02f, 0.5f) : 0.15f;
             float waterDepth = request.TryGetFloat("waterDepth", out float rawWaterDepth) ? math.max(0.05f, rawWaterDepth) : 0.5f;
             float maxWaterWidth = request.TryGetFloat("maxWaterWidth", out float rawMaxWaterWidth) ? math.max(20f, rawMaxWaterWidth) : 180f;
             float crossingSpacing = request.TryGetFloat("crossingSpacing", out float rawSpacing) ? math.clamp(rawSpacing, 100f, 5000f) : 1000f;
@@ -231,6 +231,7 @@ namespace CS2MCP
             int limit = request.TryGetInt("limit", out int rawLimit) ? math.clamp(rawLimit, 1, 2000) : 100;
             bool includeSegments = request.TryGetBool("segments", out bool rawSegments) && rawSegments;
             bool includePieces = request.TryGetBool("pieces", out bool rawPieces) && rawPieces;
+            bool allowSteepCorridor = request.TryGetBool("allowSteepCorridor", out bool rawAllowSteepCorridor) && rawAllowSteepCorridor;
             float buildingClearance = request.TryGetFloat("buildingClearance", out float rawClearance) ? math.clamp(rawClearance, 0f, 20f) : 2f;
             bool avoidBuildings = !request.TryGetBool("avoidBuildings", out bool rawAvoidBuildings) || rawAvoidBuildings;
 
@@ -469,39 +470,56 @@ namespace CS2MCP
                 candidate.U = candidate.X * corridor.Axis.x + candidate.Z * corridor.Axis.y;
             }
 
-            // Per-corridor selection: one crossing per crossingSpacing bin, preferring higher-class roads.
-            var candidatesByCorridor = new Dictionary<int, Dictionary<int, CityCrossingCandidate>>();
+            // Group crossings by corridor and crossingSpacing bin, keeping every candidate
+            // ordered by preference so failed crossings can fall back to alternatives.
+            var candidatesByCorridor = new Dictionary<int, Dictionary<int, List<CityCrossingCandidate>>>();
             foreach (CityCrossingCandidate candidate in candidates)
             {
                 CityCorridor corridor = corridors[candidate.CorridorId];
                 corridor.CandidateCount++;
                 int bin = (int)math.floor((candidate.U - corridor.UMin) / crossingSpacing);
-                if (!candidatesByCorridor.TryGetValue(candidate.CorridorId, out Dictionary<int, CityCrossingCandidate> bins))
+                if (!candidatesByCorridor.TryGetValue(candidate.CorridorId, out Dictionary<int, List<CityCrossingCandidate>> bins))
                 {
-                    bins = new Dictionary<int, CityCrossingCandidate>();
+                    bins = new Dictionary<int, List<CityCrossingCandidate>>();
                     candidatesByCorridor[candidate.CorridorId] = bins;
                 }
-                if (!bins.TryGetValue(bin, out CityCrossingCandidate current))
+                if (!bins.TryGetValue(bin, out List<CityCrossingCandidate> binCandidates))
                 {
-                    bins[bin] = candidate;
+                    binCandidates = new List<CityCrossingCandidate>();
+                    bins[bin] = binCandidates;
                 }
-                else
+                binCandidates.Add(candidate);
+            }
+            foreach (KeyValuePair<int, Dictionary<int, List<CityCrossingCandidate>>> corridorPair in candidatesByCorridor)
+            {
+                CityCorridor corridor = corridors[corridorPair.Key];
+                foreach (KeyValuePair<int, List<CityCrossingCandidate>> binPair in corridorPair.Value)
                 {
-                    float binCenter = corridor.UMin + (bin + 0.5f) * crossingSpacing;
-                    float curOffset = math.abs(current.U - binCenter);
-                    float newOffset = math.abs(candidate.U - binCenter);
-                    if (candidate.Level < current.Level || (candidate.Level == current.Level && newOffset < curOffset))
+                    float binCenter = corridor.UMin + (binPair.Key + 0.5f) * crossingSpacing;
+                    binPair.Value.Sort((a, b) =>
                     {
-                        bins[bin] = candidate;
-                    }
+                        int byLevel = a.Level.CompareTo(b.Level);
+                        if (byLevel != 0)
+                        {
+                            return byLevel;
+                        }
+                        float aOffset = math.abs(a.U - binCenter);
+                        float bOffset = math.abs(b.U - binCenter);
+                        int byOffset = aOffset.CompareTo(bOffset);
+                        return byOffset != 0 ? byOffset : a.U.CompareTo(b.U);
+                    });
                 }
             }
             var selectedRecords = new List<CityCrossingCandidate>();
             float minSelectedGap = crossingSpacing * 0.6f;
-            foreach (KeyValuePair<int, Dictionary<int, CityCrossingCandidate>> kv in candidatesByCorridor)
+            foreach (KeyValuePair<int, Dictionary<int, List<CityCrossingCandidate>>> kv in candidatesByCorridor)
             {
                 CityCorridor corridor = corridors[kv.Key];
-                var chosenList = new List<CityCrossingCandidate>(kv.Value.Values);
+                var chosenList = new List<CityCrossingCandidate>();
+                foreach (List<CityCrossingCandidate> binCandidates in kv.Value.Values)
+                {
+                    chosenList.Add(binCandidates[0]);
+                }
                 chosenList.Sort((a, b) => a.U.CompareTo(b.U));
                 float lastU = float.MinValue;
                 foreach (CityCrossingCandidate chosen in chosenList)
@@ -541,34 +559,87 @@ namespace CS2MCP
             var tunnelOptions = new TunnelOptions { WaterDepth = waterDepth, MaxRouteLength = 3200f };
             var tunnelPlans = new List<CityTunnelPlan>();
             var tunnelFailures = new List<object>();
-            foreach (CityCrossingCandidate crossing in selectedRecords)
+            var tunnelFailureBlockerCounts = new SortedDictionary<string, int>();
+            var tunnelFailureCombos = new SortedDictionary<string, int>();
+            for (int selectedIndex = 0; selectedIndex < selectedRecords.Count; selectedIndex++)
             {
+                CityCrossingCandidate crossing = selectedRecords[selectedIndex];
                 if (edges[crossing.EdgeId].TunnelReplaced)
                 {
                     // Already covered by an earlier tunnel corridor on the same line/zone.
                     continue;
                 }
-                CityGridEdge crossingEdge = edges[crossing.EdgeId];
-                bool horizontal = math.abs(crossingEdge.Z1 - crossingEdge.Z2) < 0.01f;
-                int lineIndex;
-                int edgeStartIndex;
-                if (horizontal)
+                CityCorridor crossingCorridor = corridors[crossing.CorridorId];
+                int crossingBin = (int)math.floor((crossing.U - crossingCorridor.UMin) / crossingSpacing);
+                var attempts = new List<CityCrossingCandidate> { crossing };
+                if (candidatesByCorridor.TryGetValue(crossing.CorridorId, out Dictionary<int, List<CityCrossingCandidate>> crossingBins)
+                    && crossingBins.TryGetValue(crossingBin, out List<CityCrossingCandidate> crossingBinCandidates))
                 {
-                    lineIndex = zLineIndex[(int)math.round(crossingEdge.Z1)];
-                    edgeStartIndex = xLineIndex[(int)math.round(math.min(crossingEdge.X1, crossingEdge.X2))];
-                }
-                else
-                {
-                    lineIndex = xLineIndex[(int)math.round(crossingEdge.X1)];
-                    edgeStartIndex = zLineIndex[(int)math.round(math.min(crossingEdge.Z1, crossingEdge.Z2))];
+                    foreach (CityCrossingCandidate alternative in crossingBinCandidates)
+                    {
+                        if (alternative.EdgeId != crossing.EdgeId)
+                        {
+                            attempts.Add(alternative);
+                        }
+                    }
                 }
                 bool planned = false;
-                string lastReason = null;
-                int lineCount = horizontal ? xLines.Count : zLines.Count;
-                int lastStart = -1;
-                int lastEnd = -1;
-                for (int extra = 1; extra <= 12 && !planned; extra++)
+                string firstReason = null;
+                List<string> firstBlockers = null;
+                List<object> firstBlockingEdges = null;
+                int alternativesTried = 0;
+                for (int attemptIndex = 0; attemptIndex < attempts.Count && !planned; attemptIndex++)
                 {
+                    CityCrossingCandidate attempt = attempts[attemptIndex];
+                    if (attemptIndex > 0)
+                    {
+                        if (edges[attempt.EdgeId].Selected || edges[attempt.EdgeId].TunnelReplaced
+                            || edges[attempt.EdgeId].TunnelConflictRemoved)
+                        {
+                            continue;
+                        }
+                        bool tooClose = false;
+                        for (int otherIndex = 0; otherIndex < selectedRecords.Count; otherIndex++)
+                        {
+                            if (otherIndex == selectedIndex)
+                            {
+                                continue;
+                            }
+                            CityCrossingCandidate other = selectedRecords[otherIndex];
+                            if (other.CorridorId == attempt.CorridorId && math.abs(other.U - attempt.U) < minSelectedGap)
+                            {
+                                tooClose = true;
+                                break;
+                            }
+                        }
+                        if (tooClose)
+                        {
+                            continue;
+                        }
+                        alternativesTried++;
+                    }
+                    CityGridEdge crossingEdge = edges[attempt.EdgeId];
+                    bool horizontal = math.abs(crossingEdge.Z1 - crossingEdge.Z2) < 0.01f;
+                    int lineIndex;
+                    int edgeStartIndex;
+                    if (horizontal)
+                    {
+                        lineIndex = zLineIndex[(int)math.round(crossingEdge.Z1)];
+                        edgeStartIndex = xLineIndex[(int)math.round(math.min(crossingEdge.X1, crossingEdge.X2))];
+                    }
+                    else
+                    {
+                        lineIndex = xLineIndex[(int)math.round(crossingEdge.X1)];
+                        edgeStartIndex = zLineIndex[(int)math.round(math.min(crossingEdge.Z1, crossingEdge.Z2))];
+                    }
+                    string lastReason = null;
+                    List<string> lastBlockers = null;
+                    List<object> lastBlockingEdges = null;
+                    int lineCount = horizontal ? xLines.Count : zLines.Count;
+                    int lastStart = -1;
+                    int lastEnd = -1;
+                    for (int extra = 1; extra <= 12 && !planned; extra++)
+                    {
                     int startIndex = math.max(0, edgeStartIndex - extra);
                     int endIndex = math.min(lineCount - 1, edgeStartIndex + 1 + extra);
                     if (startIndex == lastStart && endIndex == lastEnd)
@@ -582,34 +653,67 @@ namespace CS2MCP
                     float routeLength = routeEndCoord - routeStartCoord;
                     if (routeLength < 8f || routeLength > tunnelOptions.MaxRouteLength)
                     {
-                        lastReason = lastReason ?? "span length outside allowed range";
+                        lastReason = "span length outside allowed range";
+                        lastBlockers = new List<string> { "spanRange" };
+                        lastBlockingEdges = new List<object>();
                         break;
                     }
                     bool overlaps = false;
-                    bool buildingHit = false;
+                    var blockers = new List<string>();
+                    var blockingEdges = new List<object>();
                     for (int k = startIndex; k < endIndex; k++)
                     {
                         int edgeId = horizontal
                             ? lineIndex * xIntervals + k
                             : verticalEdgeOffset + lineIndex * zIntervals + k;
-                        if (edges[edgeId].BuildingBlocked || edges[edgeId].ExistingRoadBlocked
-                            || edges[edgeId].BigWater || edges[edgeId].Steep)
+                        CityGridEdge spanEdge = edges[edgeId];
+                        string blockerKind = null;
+                        if (spanEdge.BigWater)
                         {
-                            buildingHit = true;
+                            blockerKind = "bigWater";
                         }
-                        if (edges[edgeId].TunnelReplaced || edges[edgeId].TunnelConflictRemoved)
+                        else if (spanEdge.Steep && !allowSteepCorridor)
+                        {
+                            blockerKind = "steep";
+                        }
+                        else if (spanEdge.BuildingBlocked)
+                        {
+                            blockerKind = "building";
+                        }
+                        else if (spanEdge.ExistingRoadBlocked)
+                        {
+                            blockerKind = "existingRoad";
+                        }
+                        if (blockerKind != null && !blockers.Contains(blockerKind))
+                        {
+                            blockers.Add(blockerKind);
+                            blockingEdges.Add(new
+                            {
+                                kind = blockerKind,
+                                roadClass = spanEdge.ClassName,
+                                x1 = Round3(spanEdge.X1),
+                                z1 = Round3(spanEdge.Z1),
+                                x2 = Round3(spanEdge.X2),
+                                z2 = Round3(spanEdge.Z2),
+                            });
+                        }
+                        if (spanEdge.TunnelReplaced || spanEdge.TunnelConflictRemoved)
                         {
                             overlaps = true;
                         }
                     }
-                    if (buildingHit)
+                    if (blockers.Count > 0)
                     {
-                        lastReason = "tunnel corridor would cross a building, existing road, big water or steep terrain";
+                        lastReason = "tunnel corridor blocked by " + string.Join("+", blockers);
+                        lastBlockers = blockers;
+                        lastBlockingEdges = blockingEdges;
                         break;
                     }
                     if (overlaps)
                     {
                         lastReason = "route overlaps another tunnel corridor";
+                        lastBlockers = new List<string> { "overlap" };
+                        lastBlockingEdges = new List<object>();
                         break;
                     }
                     float rx1, rz1, rx2, rz2;
@@ -631,11 +735,15 @@ namespace CS2MCP
                     if (tp.ErrorCode != 0)
                     {
                         lastReason = tp.Error;
+                        lastBlockers = new List<string> { "tunnelPlan" };
+                        lastBlockingEdges = new List<object>();
                         break;
                     }
                     if (!tp.Ok || tp.Zones.Count == 0)
                     {
                         lastReason = tp.Error ?? "no tunnel zone";
+                        lastBlockers = new List<string> { "tunnelPlan" };
+                        lastBlockingEdges = new List<object>();
                         continue;
                     }
                     for (int k = startIndex; k < endIndex; k++)
@@ -711,18 +819,48 @@ namespace CS2MCP
                             }
                         }
                     }
-                    tunnelPlans.Add(new CityTunnelPlan { Crossing = crossing, Plan = tp, ConflictEdgesRemoved = conflicts });
+                    tunnelPlans.Add(new CityTunnelPlan { Crossing = attempt, Plan = tp, ConflictEdgesRemoved = conflicts });
                     planned = true;
+                    }
+                    if (!planned && attemptIndex == 0)
+                    {
+                        firstReason = lastReason;
+                        firstBlockers = lastBlockers ?? new List<string> { "unknown" };
+                        firstBlockingEdges = lastBlockingEdges ?? new List<object>();
+                    }
+                    if (planned && attemptIndex > 0)
+                    {
+                        edges[crossing.EdgeId].Selected = false;
+                        crossingCorridor.SelectedCount--;
+                        edges[attempt.EdgeId].Selected = true;
+                        crossingCorridor.SelectedCount++;
+                        selectedRecords[selectedIndex] = attempt;
+                        crossing = attempt;
+                    }
                 }
                 if (!planned)
                 {
+                    List<string> failureBlockers = firstBlockers ?? new List<string> { "unknown" };
+                    foreach (string blocker in failureBlockers)
+                    {
+                        tunnelFailureBlockerCounts.TryGetValue(blocker, out int blockerCount);
+                        tunnelFailureBlockerCounts[blocker] = blockerCount + 1;
+                    }
+                    string combo = string.Join("+", failureBlockers);
+                    tunnelFailureCombos.TryGetValue(combo, out int comboCount);
+                    tunnelFailureCombos[combo] = comboCount + 1;
                     tunnelFailures.Add(new
                     {
                         corridor = crossing.CorridorId,
                         kind = crossing.Kind,
+                        roadClass = ClassNameOf(crossing.Level),
+                        prefab = PrefabOf(crossing.Level),
                         x = Round3(crossing.X),
                         z = Round3(crossing.Z),
-                        reason = lastReason ?? "no plan",
+                        blockers = failureBlockers,
+                        blockingEdges = firstBlockingEdges ?? new List<object>(),
+                        alternativesTried,
+                        reason = firstReason ?? "no plan",
                     });
                 }
             }
@@ -932,7 +1070,7 @@ namespace CS2MCP
                     edges = edges.Count,
                     prefabs = new { primary = "Large Road", secondary = "Medium Road", local = "Small Road" },
                 },
-                parameters = new { maxTerrainSlope, waterDepth, maxWaterWidth, crossingSpacing, sampleStep, buildingClearance, avoidBuildings },
+                parameters = new { maxTerrainSlope, waterDepth, maxWaterWidth, crossingSpacing, sampleStep, buildingClearance, avoidBuildings, allowSteepCorridor },
                 counts = new
                 {
                     surface = countSurface,
@@ -959,6 +1097,8 @@ namespace CS2MCP
                 selectedCrossingTotal = selectedRecords.Count,
                 tunnelPlanTotal = tunnelPlans.Count,
                 tunnelPlanFailures = tunnelFailures.Count,
+                tunnelFailuresByBlocker = tunnelFailureBlockerCounts,
+                tunnelFailureCombos = tunnelFailureCombos,
                 tunnelFailures = tunnelFailures,
                 tunnelPlans = tunnelPlanResults,
                 pieceTotal = pieceResults != null ? pieceResults.Count : 0,

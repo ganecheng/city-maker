@@ -747,3 +747,48 @@ C#）：
   剩余断头集中在坡道段，后续可评估跨线桥或坡道上方让行。
 - 清理：临时测试系统删除、`Mod.cs` 还原后 `build.ps1 -SkipMcp` 重新构建通过；测试存档
   `VehiTest1.cok`、账本 `ledger-VehiTest1.json` 已删除；游戏与 Steam 已关闭、设置已还原。
+
+## 25. 隧道失败细分、备选选点与陡坡规则复核（2026-12-29 实测）
+
+- 失败细分（`/plan/city`）：
+  - 隧道走廊跨度受阻不再只给笼统原因，改为 `blockers`（`steep` / `bigWater` /
+    `building` / `existingRoad` / `overlap` / `tunnelPlan` / `spanRange`）与 `blockingEdges`
+    （每类首条阻挡边的起止坐标/道路等级）；失败记录增加 `roadClass`、`prefab`、
+    `alternativesTried`；顶层增加 `tunnelFailuresByBlocker` 与 `tunnelFailureCombos` 计数。
+  - 细分后确认：旧版 32 条失败全部可归因于走廊跨度受阻，其中默认 0.12 阈值下全部剩余
+    失败均为 `steep`（共 23 条，见下）。
+- 备选选点（同 corridor bin）：
+  - 每个 corridor 的 `crossingSpacing` 分箱保留全部候选，按“道路等级优先、距箱中心近优先”
+    排序；首选选点隧道规划失败时，依次尝试同箱其余候选，要求不与同走廊已选点冲突
+    （`minSelectedGap = 0.6 * crossingSpacing`）且边未被占用；成功则把 `Selected` 从原边换到备选边，
+    失败则保留原选点并记录诊断。
+  - 效果（默认 `maxTerrainSlope=0.12`）：隧道计划 `12 -> 21`、失败 `32 -> 23`、选中 45 个
+    选点；剩余 23 条失败全部为 `steep`（`tunnelFailuresByBlocker = {steep: 23}`）。
+- 陡坡阈值敏感性（River Valley 新档，纯规划，默认备选选点开启）：
+
+  | maxTerrainSlope | steep 边 | surface 边 | tunnelCorridor | 隧道计划 | 隧道失败 | 失败组合 |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 0.12 | 15077 | 9475 | 141 | 21 | 23 | steep 23 |
+  | 0.15 | 12780 | 11699 | 163 | 23 | 22 | steep 22 |
+  | 0.18 | 11169 | 13248 | 184 | 24 | 22 | steep 21 + bigWater 1 |
+  | 0.20 | 10432 | 13933 | 215 | 27 | 19 | steep 18 + bigWater 1 |
+  | 0.22 | 9755 | 14596 | 222 | 28 | 18 | steep 16 + bigWater 1 + overlap 1 |
+  | 0.50（试验） | 4041 | 20061 | 324 | 39 | 9 | steep 6 + bigWater 3 |
+
+  - 道路 prefab 上限 `maxSlope = 0.2`（Large/Medium/Small Road 均一致）；0.12 约为 60%，
+    0.15 为 75%。提高阈值主要增加地面路覆盖（0.15 比 0.12 多 2224 条边可建地面路），
+    对隧道失败改善有限（23 -> 22），因为走廊受阻主因是把 `Steep` 边当作跨度阻断。
+  - 决策：**默认 `maxTerrainSlope` 从 0.12 调整为 0.15**；0.15 全图实跑 11812 件
+    **成功 11812 / 失败 0**、账本 11899、约 5.20 秒（批量 11809 + 原生回退 3），
+    相比旧默认 9620 件地面覆盖显著提升且保持 0 失败；0.18+ 未采用（收益递减、离 0.2 上限更近）。
+- 走廊 `Steep` 约束试验（新增查询参数 `allowSteepCorridor`，默认 false）：
+  - 0.12 + `allowSteepCorridor=true`：隧道计划 35、失败 8（bigWater 6 + overlap 1 +
+    tunnelPlan 1）、tunnelCorridor 200、conflictBreak 193、surface 9364、隧道件 35×3+地面 68；
+    说明走廊禁止 Steep 是当前隧道失败的主要规则限制（可多出 14 条隧道、少 15 条失败）。
+  - 但全图实跑 9542 件中 2 件 `surface:secondary` Medium Road 因既有斜向 Medium Road
+    相邻被游戏拒绝（`OverlapExisting`，位置 (-750,-125..0) 与 (-750,14..125)），
+    且坡道冲突删边由 114 增至 193；因此暂不默认开启，仅保留查询参数供后续复测。
+  - 0.16 + allowSteep：计划 37、失败 7（bigWater 5 + overlap 1 + tunnelPlan 1）。
+- 收尾：C# 构建通过；测试城市 `PlanReview1/2/3` 的 ledger 已删除；游戏与 Steam 已关闭、
+  设置已还原；未提交改动 `CS2MCP.Bridge/RequestHandlers.CityPlan.cs`、`docs/research.md` §25、
+  `docs/roadmap.md`。
