@@ -21,16 +21,13 @@ namespace CS2MCP
 {
     /// <summary>
     /// CityMaker whole-map builder controller: plans via /plan/city (pieces=true),
-    /// submits the pieces to BridgeGridBuilderSystem, pauses the simulation while
-    /// building and restores the previous speed when finished. Keeps an in-memory
-    /// ledger of built road segments for "regenerate" (demolish via /build/demolish
-    /// then build again). Exposed to the UI bindings and /citymaker/* dev endpoints.
+    /// submits the pieces as one batch of CreationDefinition + NetCourse (with a
+    /// native-pipeline fallback for pieces the game did not apply), pauses the
+    /// simulation while building and restores the previous speed when finished.
+    /// Exposed to the UI bindings and /citymaker/* dev endpoints.
     /// </summary>
     public sealed partial class CityMakerBuildSystem : GameSystemBase
     {
-        private const float CleanupGapSeconds = 0.02f;
-        private const float CleanupBusyRetrySeconds = 0.2f;
-
         private RequestHandlers m_Handlers;
         private BridgeGridBuilderSystem m_GridBuilder;
         private SimulationSystem m_Simulation;
@@ -51,19 +48,6 @@ namespace CS2MCP
         private int m_LastTotal;
         private int m_LastBuilt;
         private int m_LastFailed;
-
-        private bool m_RegeneratePending;
-        private string m_PendingQuery = "";
-
-        private bool m_Cleaning;
-        private List<Entity> m_CleanupQueue = new List<Entity>();
-        private int m_CleanupIndex;
-        private int m_CleanupRemoved;
-        private int m_CleanupFailed;
-        private BridgeRequest m_CleanupInFlight;
-        private float m_CleanupNotBefore;
-        private bool m_StartAfterCleanup;
-        private string m_AfterCleanupQuery = "";
 
         [Preserve]
         protected override void OnCreate()
@@ -97,11 +81,6 @@ namespace CS2MCP
             m_LedgerSet.Clear();
             m_LedgerCity = null;
             m_Failures = new JArray();
-            m_RegeneratePending = false;
-            m_Cleaning = false;
-            m_CleanupQueue.Clear();
-            m_CleanupInFlight = null;
-            m_StartAfterCleanup = false;
             m_PausedByUs = false;
             m_State = "idle";
             m_Message = "空闲";
@@ -178,7 +157,7 @@ namespace CS2MCP
             {
                 return;
             }
-            if (m_Job != null || m_Cleaning)
+            if (m_Job != null || BatchActive)
             {
                 return;
             }
@@ -369,11 +348,6 @@ namespace CS2MCP
         {
             error = null;
             EnsureLedgerLoaded();
-            if (m_Cleaning)
-            {
-                error = "正在清理旧道路，请稍候";
-                return false;
-            }
             if (BatchActive || (m_Job != null && !BridgeGridBuilderSystem.IsFinished(m_Job)))
             {
                 error = "已有生成任务进行中";
@@ -382,7 +356,7 @@ namespace CS2MCP
             PruneLedger();
             if (m_Ledger.Count > 0)
             {
-                error = "已有上次生成的道路，请使用“重新生成”";
+                error = "当前城市已生成过道路，请重开新地图再次生成";
                 return false;
             }
             return StartBuildInternal(query ?? "", out error);
@@ -391,11 +365,6 @@ namespace CS2MCP
         public bool Stop(out string error)
         {
             error = null;
-            if (m_Cleaning)
-            {
-                error = "正在清理旧道路，无法停止";
-                return false;
-            }
             if (BatchActive)
             {
                 m_BatchStopRequested = true;
@@ -411,40 +380,6 @@ namespace CS2MCP
             m_State = "stopping";
             m_Message = "正在停止…";
             m_GridBuilder.Cancel(m_Job);
-            return true;
-        }
-
-        public bool Regenerate(string query, out string error)
-        {
-            error = null;
-            EnsureLedgerLoaded();
-            string safeQuery = query ?? "";
-            if (m_Cleaning)
-            {
-                m_AfterCleanupQuery = safeQuery;
-                m_StartAfterCleanup = true;
-                m_Message = "清理完成后将重新生成";
-                return true;
-            }
-            if (BatchActive)
-            {
-                m_RegeneratePending = true;
-                m_PendingQuery = safeQuery;
-                m_BatchStopRequested = true;
-                m_State = "stopping";
-                m_Message = "停止当前批量任务后清理并重新生成…";
-                return true;
-            }
-            if (m_Job != null && !BridgeGridBuilderSystem.IsFinished(m_Job))
-            {
-                m_RegeneratePending = true;
-                m_PendingQuery = safeQuery;
-                m_State = "stopping";
-                m_Message = "停止当前任务后清理并重新生成…";
-                m_GridBuilder.Cancel(m_Job);
-                return true;
-            }
-            BeginCleanup(safeQuery, true);
             return true;
         }
 
@@ -602,136 +537,6 @@ namespace CS2MCP
             }
         }
 
-        private void BeginCleanup(string query, bool startAfter)
-        {
-            PauseSimulation();
-            PruneLedger();
-            m_CleanupQueue = new List<Entity>(m_Ledger);
-            m_CleanupIndex = 0;
-            m_CleanupRemoved = 0;
-            m_CleanupFailed = 0;
-            m_CleanupInFlight = null;
-            m_CleanupBatchQueued = false;
-            m_CleanupBatchExpected = 0;
-            m_CleanupWaitFrames = 0;
-            m_CleanupNotBefore = UnityEngine.Time.realtimeSinceStartup;
-            m_Cleaning = true;
-            m_StartAfterCleanup = startAfter;
-            m_AfterCleanupQuery = query;
-            m_Failures = new JArray();
-            m_State = "cleaning";
-            m_Message = $"清理旧道路：0/{m_CleanupQueue.Count}";
-            Mod.Log.Info($"CityMaker cleanup started: {m_CleanupQueue.Count} roads");
-            if (m_CleanupQueue.Count == 0)
-            {
-                FinishCleanup();
-            }
-        }
-
-        private void StepCleanup(float now)
-        {
-            if (m_CleanupInFlight != null)
-            {
-                BridgeResponse response = m_CleanupInFlight.WaitForResponse(0);
-                if (response == null)
-                {
-                    return;
-                }
-                m_CleanupInFlight = null;
-                if (response.Status == 200)
-                {
-                    m_CleanupRemoved++;
-                    m_CleanupIndex++;
-                    m_CleanupNotBefore = now + CleanupGapSeconds;
-                    return;
-                }
-                string body = Encoding.UTF8.GetString(response.Body);
-                if (response.Status == 409 && IsBusyResponse(body))
-                {
-                    m_CleanupNotBefore = now + CleanupBusyRetrySeconds;
-                    return;
-                }
-                m_CleanupFailed++;
-                m_CleanupIndex++;
-                m_CleanupNotBefore = now + CleanupGapSeconds;
-                return;
-            }
-            if (now < m_CleanupNotBefore)
-            {
-                return;
-            }
-            while (m_CleanupIndex < m_CleanupQueue.Count)
-            {
-                Entity entity = m_CleanupQueue[m_CleanupIndex];
-                if (!EntityManager.Exists(entity)
-                    || !EntityManager.HasComponent<Game.Net.Edge>(entity)
-                    || EntityManager.HasComponent<Deleted>(entity))
-                {
-                    m_CleanupIndex++;
-                    continue;
-                }
-                var request = new BridgeRequest { Method = "POST", Path = "/build/demolish" };
-                request.Query["index"] = entity.Index.ToString(CultureInfo.InvariantCulture);
-                request.Query["version"] = entity.Version.ToString(CultureInfo.InvariantCulture);
-                BridgeResponse response = m_Handlers.Handle(request);
-                if (response == null)
-                {
-                    m_CleanupInFlight = request;
-                    return;
-                }
-                if (response.Status == 200)
-                {
-                    m_CleanupRemoved++;
-                    m_CleanupIndex++;
-                    m_CleanupNotBefore = now + CleanupGapSeconds;
-                    return;
-                }
-                string body = Encoding.UTF8.GetString(response.Body);
-                if (response.Status == 409 && IsBusyResponse(body))
-                {
-                    m_CleanupNotBefore = now + CleanupBusyRetrySeconds;
-                    return;
-                }
-                m_CleanupFailed++;
-                m_CleanupIndex++;
-            }
-            FinishCleanup();
-        }
-
-        private static bool IsBusyResponse(string body)
-        {
-            return body.IndexOf("in progress", StringComparison.OrdinalIgnoreCase) >= 0
-                || body.IndexOf("another build operation", StringComparison.OrdinalIgnoreCase) >= 0;
-        }
-
-        private void FinishCleanup()
-        {
-            PruneLedger();
-            SaveLedger();
-            int removed = m_CleanupRemoved;
-            int failed = m_CleanupFailed;
-            m_Cleaning = false;
-            m_CleanupQueue.Clear();
-            m_CleanupInFlight = null;
-            Mod.Log.Info($"CityMaker cleanup finished: removed={removed} failed={failed} ledger={m_Ledger.Count}");
-            if (m_StartAfterCleanup)
-            {
-                m_StartAfterCleanup = false;
-                string nextQuery = m_AfterCleanupQuery;
-                m_AfterCleanupQuery = "";
-                if (!StartBuildInternal(nextQuery, out string error))
-                {
-                    m_State = "failed";
-                    m_Message = error ?? "重新生成失败";
-                    RestoreSimulation();
-                }
-                return;
-            }
-            m_State = "done";
-            m_Message = $"清理完成：移除 {removed} 段，失败 {failed} 段";
-            RestoreSimulation();
-        }
-
         private void FinalizeJob(GridJob job)
         {
             List<GridPiece> pieces = m_FallbackOverBatch ? m_BatchPieces : job.Pieces;
@@ -818,14 +623,6 @@ namespace CS2MCP
                 m_BatchNeedsSubmit = false;
                 m_BatchStopRequested = false;
             }
-            if (m_RegeneratePending)
-            {
-                m_RegeneratePending = false;
-                string query = m_PendingQuery;
-                m_PendingQuery = "";
-                BeginCleanup(query, true);
-                return;
-            }
             RestoreSimulation();
         }
 
@@ -847,10 +644,6 @@ namespace CS2MCP
                 {
                     FinalizeJob(m_Job);
                 }
-                if (m_Cleaning)
-                {
-                    StepCleanup(UnityEngine.Time.realtimeSinceStartup);
-                }
             }
             catch (Exception e)
             {
@@ -865,15 +658,7 @@ namespace CS2MCP
             int total = m_LastTotal;
             int built = m_LastBuilt;
             int failed = m_LastFailed;
-            if (m_Cleaning)
-            {
-                state = "cleaning";
-                processed = m_CleanupIndex;
-                total = m_CleanupQueue.Count;
-                built = m_CleanupRemoved;
-                failed = m_CleanupFailed;
-            }
-            else if (BatchActive)
+            if (BatchActive)
             {
                 if (state != "stopping")
                 {

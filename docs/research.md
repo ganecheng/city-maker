@@ -663,3 +663,22 @@ C#）：
   但游戏随后发生原生崩溃（Native Crash；13:14 与 13:17 附近各复现一次），判定为不可用，已回退到原先
   逐条 `/build/demolish` 推土机管线（安全但全图 9700+ 条预计较慢）。
 - 后续需改走原生推土机批量定义或其它安全清理路径；目前“重新生成”的清理阶段仍是逐条推土机。
+
+## 22. 移除“重新生成/清理”功能（2026-12-29）
+
+- 用户决定不再需要重建及清理功能：需要重来直接重开一张新地图。
+- 移除内容：
+  - `CityMakerBuildSystem`：删除 `Regenerate`、`BeginCleanup/StepCleanup/FinishCleanup`、清理状态字段、
+    `m_RegeneratePending` 等；批量回退完成后直接恢复模拟；`Start` 对已有账本的城市拒绝并提示
+    “当前城市已生成过道路，请重开新地图再次生成”。
+  - `CityMakerBatch.cs`：移除清理批次常量/字段与批量重建衔接，回退完成后直接结束。
+  - `RequestHandlers.CityMaker.cs` / `RequestHandlers.cs` / `HttpBridgeServer.cs`：删除
+    `/citymaker/regenerate` 端点与 POST 白名单项。
+  - `CityMakerUISystem.cs`：删除 `regenerate` 触发绑定。
+  - `ui/src/mods/cityMakerTopLeft.tsx`：面板去掉“重新生成”按钮与 cleaning 状态，提示补充
+    “已生成过后不再重复生成；如需重来请重开一张新地图”。
+- 保留：`/citymaker/status`、`/citymaker/start`、`/citymaker/stop`；内存/落盘账本仍用于统计与阻止
+  同一城市重复生成（读档恢复的账本也会阻止）。
+- 验证（新档 `RemoveTest`）：局部 4 段批量生成 4/4 成功（批量 2 段 + 原生回退 2 段）；
+  `POST /citymaker/regenerate` 返回 404；重复 `POST /citymaker/start` 返回 409
+  “当前城市已生成过道路，请重开新地图再次生成”；C# 与 UI 构建通过；游戏与 Steam 已关闭、设置已还原。

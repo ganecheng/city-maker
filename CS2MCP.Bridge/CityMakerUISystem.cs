@@ -6,7 +6,7 @@ namespace CS2MCP
 {
     /// <summary>
     /// CityMaker in-game UI bindings: panelState is a JSON snapshot of the whole
-    /// build controller; start/stop/regenerate triggers drive CityMakerBuildSystem.
+    /// build controller; start/stop triggers drive CityMakerBuildSystem.
     /// </summary>
     public sealed class CityMakerUISystem : UISystemBase
     {
@@ -25,7 +25,6 @@ namespace CS2MCP
             AddBinding(m_PanelState);
             AddBinding(new TriggerBinding<string>(Group, "start", OnStart, ValueReaders.Create<string>()));
             AddBinding(new TriggerBinding<string>(Group, "stop", OnStop, ValueReaders.Create<string>()));
-            AddBinding(new TriggerBinding<string>(Group, "regenerate", OnRegenerate, ValueReaders.Create<string>()));
         }
 
         private void OnStart(string query)
@@ -37,12 +36,6 @@ namespace CS2MCP
         private void OnStop(string _)
         {
             m_Builder.Stop(out string __);
-            PushState();
-        }
-
-        private void OnRegenerate(string query)
-        {
-            m_Builder.Regenerate(query ?? "", out string _);
             PushState();
         }
 

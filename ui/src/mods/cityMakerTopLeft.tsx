@@ -42,7 +42,6 @@ const STATE_LABELS: Record<string, string> = {
   planning: "规划中",
   running: "建设中",
   stopping: "正在停止",
-  cleaning: "清理旧路",
   done: "已完成",
   cancelled: "已停止",
   failed: "失败",
@@ -95,8 +94,7 @@ export const CityMakerTopLeft = () => {
   const busy =
     state.state === "planning" ||
     state.state === "running" ||
-    state.state === "stopping" ||
-    state.state === "cleaning";
+    state.state === "stopping";
   const percent = state.total > 0 ? Math.min(100, Math.round((state.processed / state.total) * 100)) : 0;
   const label = STATE_LABELS[state.state] ?? state.state;
 
@@ -152,16 +150,10 @@ export const CityMakerTopLeft = () => {
             >
               停止
             </button>
-            <button
-              className={styles.action}
-              disabled={state.state === "cleaning"}
-              onClick={() => trigger("CityMaker", "regenerate", "")}
-            >
-              重新生成
-            </button>
           </div>
           <div className={styles.hint}>
             全图分级路网（主 500 m / 次 250 m / 支 125 m）+ 自动隧道；生成时自动暂停游戏，期间可停止。
+            已生成过后不再重复生成；如需重来请重开一张新地图。
           </div>
         </div>
       )}

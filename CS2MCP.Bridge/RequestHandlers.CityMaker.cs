@@ -7,7 +7,7 @@ namespace CS2MCP
 {
     /// <summary>
     /// Dev/automation endpoints for the CityMaker build controller (the same
-    /// controller the in-game CM panel triggers): status / start / stop / regenerate.
+    /// controller the in-game CM panel triggers): status / start / stop.
     /// </summary>
     public sealed partial class RequestHandlers
     {
@@ -68,19 +68,5 @@ namespace CS2MCP
             }, ok ? 200 : 409);
         }
 
-        private BridgeResponse RegenerateCityMakerBuild(BridgeRequest request)
-        {
-            CityMakerBuildSystem builder = World.GetOrCreateSystemManaged<CityMakerBuildSystem>();
-            string query = request.Query.TryGetValue("query", out string raw) && !string.IsNullOrEmpty(raw)
-                ? raw
-                : CityMakerPlanQuery(request);
-            bool ok = builder.Regenerate(query, out string error);
-            return BridgeResponse.Json(new
-            {
-                ok,
-                error,
-                status = JObject.Parse(builder.StatusJson()),
-            }, ok ? 200 : 409);
-        }
     }
 }

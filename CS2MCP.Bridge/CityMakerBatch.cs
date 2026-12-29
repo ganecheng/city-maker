@@ -29,7 +29,6 @@ namespace CS2MCP
     {
         private const int BatchSettleFrames = 30;
         private const int BatchMaxWaitFrames = 3600;
-        private const int CleanupMaxWaitFrames = 1800;
         private const float BatchMatchTolerance = 3.5f;
         private const string BatchNotAppliedMessage = "batch definition not applied by game (blocked by validation or overlapping)";
         private const float BatchCellSize = 32f;
@@ -47,9 +46,6 @@ namespace CS2MCP
         private int m_BatchProcessed;
         private int m_BatchTotal;
         private int m_BatchSubmitted;
-        private bool m_CleanupBatchQueued;
-        private int m_CleanupBatchExpected;
-        private int m_CleanupWaitFrames;
         private bool m_FallbackOverBatch;
 
         private void InitializeBatch()
@@ -73,9 +69,6 @@ namespace CS2MCP
             m_BatchTotal = 0;
             m_BatchSubmitted = 0;
             m_BeforeEdges.Clear();
-            m_CleanupBatchQueued = false;
-            m_CleanupBatchExpected = 0;
-            m_CleanupWaitFrames = 0;
         }
 
         private bool ResolveBatchPrefab(string prefabName, out Entity prefabEntity)
@@ -492,7 +485,6 @@ namespace CS2MCP
             m_LastTotal = m_BatchTotal;
             m_LastProcessed = m_BatchTotal;
             bool stopped = m_BatchStopRequested;
-            bool regeneratePending = m_RegeneratePending;
             m_LastBuilt = built;
             m_LastFailed = failed;
             m_Job = null;
@@ -502,22 +494,11 @@ namespace CS2MCP
             m_BatchPieces.Clear();
             m_BatchTotal = 0;
             m_BatchStopRequested = false;
-            string regenerateQuery = m_PendingQuery;
-            if (regeneratePending)
-            {
-                m_RegeneratePending = false;
-                m_PendingQuery = "";
-            }
             m_State = stopped ? "cancelled" : (built == 0 && failed > 0 ? "failed" : "done");
             m_Message = stopped
                 ? $"已停止（批量已应用）：成功 {built} 段，失败 {failed} 段"
                 : $"完成：成功 {built} 段，失败 {failed} 段";
             Mod.Log.Info($"CityMaker batch finished: built={built} failed={failed} ledger={m_Ledger.Count}");
-            if (regeneratePending)
-            {
-                BeginCleanup(regenerateQuery ?? "", true);
-                return;
-            }
             RestoreSimulation();
         }
 
