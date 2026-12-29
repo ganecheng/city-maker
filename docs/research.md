@@ -576,3 +576,53 @@ C#）：
   （含原有高速/铁路/输电线等非模组道路）；截图确认全图网格路网成形、CM 按钮正常。
 - 说明：全图“重新生成”未实跑（9721 条逐条推土机拆除预计耗时较长）；小区域清理+重建、
   停止/取消已在 §17 验证。40 条失败的具体原因当前未在状态里列出。
+
+## 19. 全图生成提速第一批（2026-12-29 实测）
+
+- 改动：
+  1. `CityMakerBuildSystem` 的 `GapSeconds` 0.02 → 0（每段少 20 ms 固定等待）。
+  2. `RequestHandlers.Roads.ResolveBuildEnd` → `ResolveBuildEnds`：一次调用只取一次
+     Edge/Curve/PrefabRef 批量数组并同时解析两个端点；用 prefab 层兼容字典缓存；
+     先做曲线包围盒筛除后才取 Edge/Node 与算距离（语义、tie-break 与旧实现一致）。
+  3. `BridgeRoadToolSystem.BuildConnectResponse`：在 3 次 `MathUtils.Distance` 前先做
+     course 包围盒（±2 m）预筛，跳过绝大多数同 prefab 的远处路段。
+- 全图复测（`OptTest` 新档，River Valley，同样 9655 件）：
+  - 日志 `11:11:37.578 build submitted` → `11:23:01.839 done` = **11 分 24 秒**
+    （旧 13 分 01 秒，约提升 **12%**）。
+  - 结果 built 9616 / failed 39 / ledger 9722；模拟恢复 `paused=false, selectedSpeed=1.0`。
+  - 速率：前期 18.5 段/秒（旧 17.9），后期约 10 段/秒（旧约 9–10）。
+- 结论：主要瓶颈不是 20 ms 间隔，也不只是两处 O(N) 扫描，而是：
+  - `BridgeRoadToolSystem` 每段必经 3 个 tool 帧（CreateDefinitions → Apply → Finish），
+    9655 段 × 3 帧 ≈ 2.9 万帧；路网变大后游戏帧率由约 54 fps 降到约 27–37 fps
+    （渲染/模拟负载上升），单靠扫描优化收益有限；当前耗时下限约 10 分钟。
+  - 要再显著提速需减少件数（同线合并长段，需验证交叉口切分；或降低支路密度——需重新确认
+    密度 A）或改用批量 `CreationDefinition + NetCourse`（绕过逐段 tool frame，见 §2.1）。
+
+## 20. P0 正确性前置完成（2026-12-29 实测）
+
+- A1 失败明细：`CityMakerBuildSystem.FinalizeJob` 收集 `failed` 的 `GridPiece`（前 20 条：
+  prefab/group/坐标/错误）写入状态 JSON `failures`，`CityMaker.log` 输出按原因分组的前 5 类摘要；
+  UI 面板新增失败明细块。实测 6 段局部建造失败 1 条时状态返回具体坐标与
+  “both ends snap to the same junction or segment…”。
+- A2 账本持久化：写入 `ModsData/CityMaker/ledger-<城市名>.json`；保存实体 id/version +
+  预制体名与起止坐标指纹。实测读档后实体 ID 会重排（旧版按 id 全部 skipped），改为按指纹
+  从当前路网匹配恢复：存档→读档后 ledger 4/4 恢复，读档后 regenerate 清 4 条建 5 条成功。
+- A3 既有普通道路平交：`CollectExistingOrdinaryRoads` 收集非高速 `RoadPrefab`；表面网格边与
+  既有路求交，交点距边端 >10 m 时切分 pieces（切分点端点落在既有路上，由原 tool 管线在
+  切分既有路时生成路口）；≤10 m 不切分，让端点 8 m 吸附自动接既有路（修复
+  “both ends snap to the same junction or segment”）。本地 x=-800..-600,z=-100..200 实测：
+  `existingRoadJunctionTotal=1`，既有 Medium Road 在 x=-750 处切出路口，5/5 成功。
+- A4 建筑/设施避让：`CollectBuildingFootprints` 读取已放置建筑 `Transform` +
+  `ObjectGeometryData.m_Bounds` 保守半径 + `buildingClearance`；网格边按路宽（16/12/8 m）
+  判 `blockedBuilding`，不进候选也不建；隧道走廊跨度遇到建筑/大水域/陡坡时不采用并记失败。
+  全图实测 `buildingCount=15`（遗迹建筑），`blockedBuilding=23`。
+- A5 失败归因第一轮：新代码在 P0Test2 读档后 `/citymaker/regenerate` 全图（9647 件），
+  本轮耗时 **5 分 26 秒**（11:49:30→11:54:56，41→20 段/秒；与之前 11:24 的差异说明帧率/
+  负载波动较大），成功 9616 / 失败 31；日志分组：OverlapExisting 14、
+  OverlapExisting+InvalidShape 3、SteepSlope 3、InWater 1、TightCurve 1、其余 InvalidShape
+  与“both ends snap to same junction/segment”等少量。已修：端点附近既有路吸附（A3 边距 10 m）、
+  隧道走廊避开大水域/陡坡（最后加入，编译通过，尚未全图复测）。
+
+后续仍需：A5 复测；OverlapExisting 的主因（既有普通路贴近/平行、地图边缘外部道路或相邻新路
+近距离重叠）需要在规划期对既有普通路做走廊避让（与 A4 建筑避让类似），然后进入 P1 的
+批量 `CreationDefinition + NetCourse` 提速。

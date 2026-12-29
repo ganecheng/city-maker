@@ -53,8 +53,7 @@ namespace CS2MCP
             NetData netData = EntityManager.GetComponentData<NetData>(prefabEntity);
 
             TerrainHeightData heightData = World.GetOrCreateSystemManaged<TerrainSystem>().GetHeightData();
-            BridgeRoadToolSystem.BuildEnd start = ResolveBuildEnd(new float2(x1, z1), snap, netData, ref heightData);
-            BridgeRoadToolSystem.BuildEnd end = ResolveBuildEnd(new float2(x2, z2), snap, netData, ref heightData);
+            ResolveBuildEnds(new float2(x1, z1), new float2(x2, z2), snap, netData, ref heightData, out BridgeRoadToolSystem.BuildEnd start, out BridgeRoadToolSystem.BuildEnd end);
             // Free ends can be raised (bridges, flyovers) or lowered (tunnels); snapped ends keep the height of what they join.
             if (start.Entity == Entity.Null && request.TryGetFloat("e1", out float e1))
             {
@@ -130,54 +129,115 @@ namespace CS2MCP
         /// on the terrain. Compatible = the networks' layers can connect (so a
         /// track never joins a road).
         /// </summary>
-        private BridgeRoadToolSystem.BuildEnd ResolveBuildEnd(float2 point, float snap, NetData netData, ref TerrainHeightData heightData)
+        /// <summary>
+        /// Resolve both connect ends in one pass over the network: bulk component
+        /// arrays, prefab layer compatibility cache and a curve-bbox reject so the
+        /// per-edge Edge/Node lookups and distance maths only run for nearby edges.
+        /// Mirrors the old per-point ResolveBuildEnd exactly (same tie breaking).
+        /// </summary>
+        private void ResolveBuildEnds(
+            float2 pointA,
+            float2 pointB,
+            float snap,
+            NetData netData,
+            ref TerrainHeightData heightData,
+            out BridgeRoadToolSystem.BuildEnd start,
+            out BridgeRoadToolSystem.BuildEnd end)
         {
-            Entity bestNode = Entity.Null;
-            float bestNodeDistance = snap;
-            Entity bestEdge = Entity.Null;
-            float bestEdgeDistance = snap;
-            float bestT = 0f;
+            Entity bestNodeA = Entity.Null;
+            Entity bestEdgeA = Entity.Null;
+            float bestNodeDistanceA = snap;
+            float bestEdgeDistanceA = snap;
+            float bestTA = 0f;
+            Entity bestNodeB = Entity.Null;
+            Entity bestEdgeB = Entity.Null;
+            float bestNodeDistanceB = snap;
+            float bestEdgeDistanceB = snap;
+            float bestTB = 0f;
+            var compatible = new Dictionary<Entity, bool>();
             using (NativeArray<Entity> edges = NetEdgeQuery.ToEntityArray(Allocator.Temp))
+            using (NativeArray<Curve> curves = NetEdgeQuery.ToComponentDataArray<Curve>(Allocator.Temp))
+            using (NativeArray<PrefabRef> prefabs = NetEdgeQuery.ToComponentDataArray<PrefabRef>(Allocator.Temp))
             {
-                foreach (Entity edge in edges)
+                for (int i = 0; i < edges.Length; i++)
                 {
-                    Entity edgePrefab = EntityManager.GetComponentData<PrefabRef>(edge).m_Prefab;
-                    if (!EntityManager.HasComponent<NetData>(edgePrefab))
+                    Entity prefabEntity = prefabs[i].m_Prefab;
+                    if (!compatible.TryGetValue(prefabEntity, out bool ok))
+                    {
+                        ok = false;
+                        if (EntityManager.HasComponent<NetData>(prefabEntity))
+                        {
+                            NetData other = EntityManager.GetComponentData<NetData>(prefabEntity);
+                            ok = (netData.m_ConnectLayers & other.m_RequiredLayers) != 0
+                                || (other.m_ConnectLayers & netData.m_RequiredLayers) != 0;
+                        }
+                        compatible[prefabEntity] = ok;
+                    }
+                    if (!ok)
                     {
                         continue;
                     }
-                    NetData other = EntityManager.GetComponentData<NetData>(edgePrefab);
-                    if ((netData.m_ConnectLayers & other.m_RequiredLayers) == 0 && (other.m_ConnectLayers & netData.m_RequiredLayers) == 0)
-                    {
-                        continue;
-                    }
-                    Bezier4x3 curve = EntityManager.GetComponentData<Curve>(edge).m_Bezier;
+                    Bezier4x3 curve = curves[i].m_Bezier;
                     float2 min = math.min(math.min(curve.a.xz, curve.b.xz), math.min(curve.c.xz, curve.d.xz));
                     float2 max = math.max(math.max(curve.a.xz, curve.b.xz), math.max(curve.c.xz, curve.d.xz));
-                    if (math.any(point < min - snap) || math.any(point > max + snap))
+                    bool nearA = !math.any(pointA < min - snap) && !math.any(pointA > max + snap);
+                    bool nearB = !math.any(pointB < min - snap) && !math.any(pointB > max + snap);
+                    if (!nearA && !nearB)
                     {
                         continue;
                     }
-                    Edge ends = EntityManager.GetComponentData<Edge>(edge);
-                    foreach (Entity node in new[] { ends.m_Start, ends.m_End })
+                    Edge ends = EntityManager.GetComponentData<Edge>(edges[i]);
+                    if (nearA)
                     {
-                        float nodeDistance = math.distance(EntityManager.GetComponentData<Node>(node).m_Position.xz, point);
-                        if (nodeDistance < bestNodeDistance)
+                        foreach (Entity node in new[] { ends.m_Start, ends.m_End })
                         {
-                            bestNodeDistance = nodeDistance;
-                            bestNode = node;
+                            float nodeDistance = math.distance(EntityManager.GetComponentData<Node>(node).m_Position.xz, pointA);
+                            if (nodeDistance < bestNodeDistanceA)
+                            {
+                                bestNodeDistanceA = nodeDistance;
+                                bestNodeA = node;
+                            }
+                        }
+                        float edgeDistance = MathUtils.Distance(curve.xz, pointA, out float t);
+                        if (edgeDistance < bestEdgeDistanceA)
+                        {
+                            bestEdgeDistanceA = edgeDistance;
+                            bestEdgeA = edges[i];
+                            bestTA = t;
                         }
                     }
-                    float edgeDistance = MathUtils.Distance(curve.xz, point, out float t);
-                    if (edgeDistance < bestEdgeDistance)
+                    if (nearB)
                     {
-                        bestEdgeDistance = edgeDistance;
-                        bestEdge = edge;
-                        bestT = t;
+                        foreach (Entity node in new[] { ends.m_Start, ends.m_End })
+                        {
+                            float nodeDistance = math.distance(EntityManager.GetComponentData<Node>(node).m_Position.xz, pointB);
+                            if (nodeDistance < bestNodeDistanceB)
+                            {
+                                bestNodeDistanceB = nodeDistance;
+                                bestNodeB = node;
+                            }
+                        }
+                        float edgeDistance = MathUtils.Distance(curve.xz, pointB, out float t);
+                        if (edgeDistance < bestEdgeDistanceB)
+                        {
+                            bestEdgeDistanceB = edgeDistance;
+                            bestEdgeB = edges[i];
+                            bestTB = t;
+                        }
                     }
                 }
             }
+            start = FinishBuildEnd(bestNodeA, bestEdgeA, bestTA, pointA, ref heightData);
+            end = FinishBuildEnd(bestNodeB, bestEdgeB, bestTB, pointB, ref heightData);
+        }
 
+        private BridgeRoadToolSystem.BuildEnd FinishBuildEnd(
+            Entity bestNode,
+            Entity bestEdge,
+            float bestT,
+            float2 point,
+            ref TerrainHeightData heightData)
+        {
             var result = new BridgeRoadToolSystem.BuildEnd();
             if (bestNode == Entity.Null && bestEdge != Entity.Null && (bestT < 0.02f || bestT > 0.98f))
             {

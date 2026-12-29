@@ -16,6 +16,16 @@ const PANEL_STATE = bindValue<string>(
   }),
 );
 
+interface FailureItem {
+  prefab: string;
+  group: string;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  error: string;
+}
+
 interface PanelState {
   state: string;
   message: string;
@@ -24,6 +34,7 @@ interface PanelState {
   built: number;
   failed: number;
   ledger: number;
+  failures: FailureItem[];
 }
 
 const STATE_LABELS: Record<string, string> = {
@@ -45,6 +56,7 @@ const EMPTY_STATE: PanelState = {
   built: 0,
   failed: 0,
   ledger: 0,
+  failures: [],
 };
 
 export const CityMakerTopLeft = () => {
@@ -54,6 +66,17 @@ export const CityMakerTopLeft = () => {
   const state = useMemo<PanelState>(() => {
     try {
       const parsed = JSON.parse(raw);
+      const failures: FailureItem[] = Array.isArray(parsed.failures)
+        ? parsed.failures.map((item: any) => ({
+            prefab: String(item.prefab ?? ""),
+            group: String(item.group ?? ""),
+            x1: Number(item.x1 ?? 0),
+            z1: Number(item.z1 ?? 0),
+            x2: Number(item.x2 ?? 0),
+            z2: Number(item.z2 ?? 0),
+            error: String(item.error ?? ""),
+          }))
+        : [];
       return {
         state: String(parsed.state ?? "idle"),
         message: String(parsed.message ?? ""),
@@ -62,6 +85,7 @@ export const CityMakerTopLeft = () => {
         built: Number(parsed.built ?? 0),
         failed: Number(parsed.failed ?? 0),
         ledger: Number(parsed.ledger ?? 0),
+        failures,
       };
     } catch {
       return EMPTY_STATE;
@@ -101,6 +125,18 @@ export const CityMakerTopLeft = () => {
             成功 {state.built} · 失败 {state.failed} · 已建路段 {state.ledger}
           </div>
           {state.message && <div className={styles.message}>{state.message}</div>}
+          {state.failures.length > 0 && (
+            <div className={styles.failures}>
+              <div className={styles.failureTitle}>
+                失败原因（前 {Math.min(3, state.failures.length)} 条 / 共 {state.failed} 条）
+              </div>
+              {state.failures.slice(0, 3).map((item, index) => (
+                <div key={index} className={styles.failureItem}>
+                  {item.prefab} ({item.x1},{item.z1})→({item.x2},{item.z2})：{item.error}
+                </div>
+              ))}
+            </div>
+          )}
           <div className={styles.actions}>
             <button
               className={styles.action}

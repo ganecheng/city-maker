@@ -1,13 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
+using Colossal.Mathematics;
 using Colossal.Serialization.Entities;
 using Game;
 using Game.Common;
+using Game.Net;
+using Game.Prefabs;
 using Game.SceneFlow;
 using Game.Simulation;
 using Newtonsoft.Json.Linq;
+using Unity.Collections;
 using Unity.Entities;
 using UnityEngine.Scripting;
 
@@ -28,6 +33,7 @@ namespace CS2MCP
         private RequestHandlers m_Handlers;
         private BridgeGridBuilderSystem m_GridBuilder;
         private SimulationSystem m_Simulation;
+        private EntityQuery m_RoadEdgeQuery;
 
         private GridJob m_Job;
         private bool m_PausedByUs;
@@ -35,6 +41,8 @@ namespace CS2MCP
 
         private readonly List<Entity> m_Ledger = new List<Entity>();
         private readonly HashSet<Entity> m_LedgerSet = new HashSet<Entity>();
+        private string m_LedgerCity;
+        private JArray m_Failures = new JArray();
 
         private string m_State = "idle";
         private string m_Message = "空闲";
@@ -62,6 +70,20 @@ namespace CS2MCP
             base.OnCreate();
             m_GridBuilder = World.GetOrCreateSystemManaged<BridgeGridBuilderSystem>();
             m_Simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
+            m_RoadEdgeQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[]
+                {
+                    ComponentType.ReadOnly<Edge>(),
+                    ComponentType.ReadOnly<Curve>(),
+                    ComponentType.ReadOnly<PrefabRef>(),
+                },
+                None = new[]
+                {
+                    ComponentType.ReadOnly<Game.Tools.Temp>(),
+                    ComponentType.ReadOnly<Deleted>(),
+                },
+            });
         }
 
         [Preserve]
@@ -71,6 +93,8 @@ namespace CS2MCP
             m_Job = null;
             m_Ledger.Clear();
             m_LedgerSet.Clear();
+            m_LedgerCity = null;
+            m_Failures = new JArray();
             m_RegeneratePending = false;
             m_Cleaning = false;
             m_CleanupQueue.Clear();
@@ -111,6 +135,214 @@ namespace CS2MCP
             m_PausedByUs = false;
         }
 
+        private static string SanitizeFileName(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                return "city";
+            }
+            char[] invalid = Path.GetInvalidFileNameChars();
+            var builder = new StringBuilder(name.Length);
+            foreach (char ch in name)
+            {
+                bool bad = false;
+                foreach (char c in invalid)
+                {
+                    if (ch == c)
+                    {
+                        bad = true;
+                        break;
+                    }
+                }
+                builder.Append(bad ? '_' : ch);
+            }
+            return builder.ToString();
+        }
+
+        private static string GetLedgerPath(string cityName)
+        {
+            return Path.Combine(
+                UnityEngine.Application.persistentDataPath,
+                "ModsData",
+                "CityMaker",
+                "ledger-" + SanitizeFileName(cityName) + ".json");
+        }
+
+        private void EnsureLedgerLoaded()
+        {
+            GameManager manager = GameManager.instance;
+            if (manager == null || manager.gameMode != GameMode.Game)
+            {
+                return;
+            }
+            if (m_Job != null || m_Cleaning)
+            {
+                return;
+            }
+            if (World.GetOrCreateSystemManaged<CitySystem>().City == Entity.Null)
+            {
+                return;
+            }
+            string cityName = World.GetOrCreateSystemManaged<Game.City.CityConfigurationSystem>().cityName;
+            if (string.IsNullOrEmpty(cityName) || m_LedgerCity == cityName)
+            {
+                return;
+            }
+            LoadLedger(cityName);
+        }
+
+        private static string RoadFingerprint(string prefab, float ax, float az, float bx, float bz)
+        {
+            long axq = (long)System.Math.Round(ax * 10f);
+            long azq = (long)System.Math.Round(az * 10f);
+            long bxq = (long)System.Math.Round(bx * 10f);
+            long bzq = (long)System.Math.Round(bz * 10f);
+            if (axq > bxq || (axq == bxq && azq > bzq))
+            {
+                long tx = axq;
+                axq = bxq;
+                bxq = tx;
+                long tz = azq;
+                azq = bzq;
+                bzq = tz;
+            }
+            return (prefab ?? "") + "|" + axq + "," + azq + "|" + bxq + "," + bzq;
+        }
+
+        private string GetRoadPrefabName(Entity road)
+        {
+            if (!EntityManager.HasComponent<PrefabRef>(road))
+            {
+                return null;
+            }
+            PrefabRef prefabRef = EntityManager.GetComponentData<PrefabRef>(road);
+            PrefabSystem prefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
+            PrefabBase prefab = prefabSystem.GetPrefab<PrefabBase>(prefabRef.m_Prefab);
+            return prefab != null ? prefab.name : null;
+        }
+
+        private void LoadLedger(string cityName)
+        {
+            m_LedgerCity = cityName;
+            m_Ledger.Clear();
+            m_LedgerSet.Clear();
+            string path = GetLedgerPath(cityName);
+            if (!File.Exists(path))
+            {
+                return;
+            }
+            try
+            {
+                JObject root = JObject.Parse(File.ReadAllText(path));
+                JArray roads = root["roads"] as JArray;
+                if (roads == null || roads.Count == 0)
+                {
+                    return;
+                }
+                var byFingerprint = new Dictionary<string, Entity>();
+                using (NativeArray<Entity> entities = m_RoadEdgeQuery.ToEntityArray(Allocator.Temp))
+                {
+                    foreach (Entity entity in entities)
+                    {
+                        if (!EntityManager.HasComponent<Curve>(entity))
+                        {
+                            continue;
+                        }
+                        string prefab = GetRoadPrefabName(entity);
+                        if (string.IsNullOrEmpty(prefab))
+                        {
+                            continue;
+                        }
+                        Bezier4x3 bezier = EntityManager.GetComponentData<Curve>(entity).m_Bezier;
+                        string key = RoadFingerprint(prefab, bezier.a.x, bezier.a.z, bezier.d.x, bezier.d.z);
+                        if (!byFingerprint.ContainsKey(key))
+                        {
+                            byFingerprint[key] = entity;
+                        }
+                    }
+                }
+                int skipped = 0;
+                foreach (JToken token in roads)
+                {
+                    string prefab = token.Value<string>("prefab");
+                    float ax = token.Value<float?>("x1") ?? float.NaN;
+                    float az = token.Value<float?>("z1") ?? float.NaN;
+                    float bx = token.Value<float?>("x2") ?? float.NaN;
+                    float bz = token.Value<float?>("z2") ?? float.NaN;
+                    if (string.IsNullOrEmpty(prefab) || float.IsNaN(ax) || float.IsNaN(az) || float.IsNaN(bx) || float.IsNaN(bz))
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    string key = RoadFingerprint(prefab, ax, az, bx, bz);
+                    if (byFingerprint.TryGetValue(key, out Entity matched)
+                        && EntityManager.Exists(matched)
+                        && !EntityManager.HasComponent<Deleted>(matched)
+                        && m_LedgerSet.Add(matched))
+                    {
+                        m_Ledger.Add(matched);
+                    }
+                    else
+                    {
+                        skipped++;
+                    }
+                }
+                Mod.Log.Info($"CityMaker ledger loaded for '{cityName}': {m_Ledger.Count} roads (skipped {skipped})");
+            }
+            catch (Exception e)
+            {
+                Mod.Log.Warn($"CityMaker ledger load failed for '{cityName}': {e.GetType().Name}: {e.Message}");
+            }
+        }
+
+        private void SaveLedger()
+        {
+            if (string.IsNullOrEmpty(m_LedgerCity))
+            {
+                return;
+            }
+            try
+            {
+                var root = new JObject
+                {
+                    ["city"] = m_LedgerCity,
+                    ["updated"] = DateTime.UtcNow.ToString("o"),
+                };
+                var roads = new JArray();
+                foreach (Entity entity in m_Ledger)
+                {
+                    if (!EntityManager.Exists(entity) || !EntityManager.HasComponent<Curve>(entity))
+                    {
+                        continue;
+                    }
+                    string prefab = GetRoadPrefabName(entity);
+                    Bezier4x3 bezier = EntityManager.GetComponentData<Curve>(entity).m_Bezier;
+                    roads.Add(new JObject
+                    {
+                        ["index"] = entity.Index,
+                        ["version"] = entity.Version,
+                        ["prefab"] = prefab ?? "",
+                        ["x1"] = System.Math.Round(bezier.a.x, 2),
+                        ["z1"] = System.Math.Round(bezier.a.z, 2),
+                        ["x2"] = System.Math.Round(bezier.d.x, 2),
+                        ["z2"] = System.Math.Round(bezier.d.z, 2),
+                    });
+                }
+                root["roads"] = roads;
+                string path = GetLedgerPath(m_LedgerCity);
+                string directory = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+                File.WriteAllText(path, root.ToString(Newtonsoft.Json.Formatting.None));
+            }
+            catch (Exception e)
+            {
+                Mod.Log.Warn($"CityMaker ledger save failed for '{m_LedgerCity}': {e.GetType().Name}: {e.Message}");
+            }
+        }
+
         private void PruneLedger()
         {
             for (int i = m_Ledger.Count - 1; i >= 0; i--)
@@ -133,6 +365,7 @@ namespace CS2MCP
         public bool Start(string query, out string error)
         {
             error = null;
+            EnsureLedgerLoaded();
             if (m_Cleaning)
             {
                 error = "正在清理旧道路，请稍候";
@@ -174,6 +407,7 @@ namespace CS2MCP
         public bool Regenerate(string query, out string error)
         {
             error = null;
+            EnsureLedgerLoaded();
             string safeQuery = query ?? "";
             if (m_Cleaning)
             {
@@ -214,6 +448,7 @@ namespace CS2MCP
             }
             PauseSimulation();
             m_Job = job;
+            m_Failures = new JArray();
             m_LastProcessed = 0;
             m_LastTotal = job.Pieces.Count;
             m_LastBuilt = 0;
@@ -284,7 +519,7 @@ namespace CS2MCP
                 State = "queued",
                 Force = true,
                 Snap = 8f,
-                GapSeconds = 0.02f,
+                GapSeconds = 0f,
             };
             int index = 0;
             foreach (JToken token in pieceArray)
@@ -368,6 +603,7 @@ namespace CS2MCP
             m_Cleaning = true;
             m_StartAfterCleanup = startAfter;
             m_AfterCleanupQuery = query;
+            m_Failures = new JArray();
             m_State = "cleaning";
             m_Message = $"清理旧道路：0/{m_CleanupQueue.Count}";
             Mod.Log.Info($"CityMaker cleanup started: {m_CleanupQueue.Count} roads");
@@ -452,6 +688,7 @@ namespace CS2MCP
         private void FinishCleanup()
         {
             PruneLedger();
+            SaveLedger();
             int removed = m_CleanupRemoved;
             int failed = m_CleanupFailed;
             m_Cleaning = false;
@@ -481,8 +718,28 @@ namespace CS2MCP
             int built = job.Count("ok");
             int failed = job.Count("failed");
             int cancelled = job.Count("cancelled");
+            var failures = new JArray();
+            var failureGroups = new Dictionary<string, int>();
             foreach (GridPiece piece in job.Pieces)
             {
+                if (piece.Status == "failed")
+                {
+                    string message = string.IsNullOrEmpty(piece.Message) ? "unknown" : piece.Message;
+                    failureGroups[message] = failureGroups.TryGetValue(message, out int count) ? count + 1 : 1;
+                    if (failures.Count < 20)
+                    {
+                        failures.Add(new JObject
+                        {
+                            ["prefab"] = piece.Prefab ?? "",
+                            ["group"] = piece.Group ?? "",
+                            ["x1"] = System.Math.Round(piece.X1, 1),
+                            ["z1"] = System.Math.Round(piece.Z1, 1),
+                            ["x2"] = System.Math.Round(piece.X2, 1),
+                            ["z2"] = System.Math.Round(piece.Z2, 1),
+                            ["error"] = message,
+                        });
+                    }
+                }
                 if (piece.Status != "ok")
                 {
                     continue;
@@ -495,6 +752,18 @@ namespace CS2MCP
                     }
                 }
             }
+            m_Failures = failures;
+            if (failureGroups.Count > 0)
+            {
+                var lines = new List<string>();
+                foreach (KeyValuePair<string, int> pair in failureGroups)
+                {
+                    lines.Add($"{pair.Value}x {pair.Key}");
+                }
+                lines.Sort();
+                Mod.Log.Warn($"CityMaker failures ({failed}): " + string.Join(" | ", lines.GetRange(0, System.Math.Min(5, lines.Count))));
+            }
+            SaveLedger();
             m_LastProcessed = job.Pieces.Count;
             m_LastTotal = job.Pieces.Count;
             m_LastBuilt = built;
@@ -530,6 +799,7 @@ namespace CS2MCP
         {
             try
             {
+                EnsureLedgerLoaded();
                 if (m_Job != null && BridgeGridBuilderSystem.IsFinished(m_Job))
                 {
                     FinalizeJob(m_Job);
@@ -580,6 +850,7 @@ namespace CS2MCP
                 ["built"] = built,
                 ["failed"] = failed,
                 ["ledger"] = m_Ledger.Count,
+                ["failures"] = m_Failures,
             };
             return obj.ToString(Newtonsoft.Json.Formatting.None);
         }

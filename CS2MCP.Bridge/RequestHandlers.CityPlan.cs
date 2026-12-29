@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using Colossal.Mathematics;
+using Game.Net;
+using Game.Objects;
 using Game.Prefabs;
 using Game.Simulation;
 using Unity.Collections;
@@ -43,6 +45,21 @@ namespace CS2MCP
             public bool Selected;
             public bool TunnelReplaced;
             public bool TunnelConflictRemoved;
+            public bool BuildingBlocked;
+        }
+
+        private sealed class CityBuildingFootprint
+        {
+            public float X;
+            public float Z;
+            public float Radius;
+        }
+
+        private sealed class CityExistingRoad
+        {
+            public Bezier4x3 Bezier;
+            public float2 Min;
+            public float2 Max;
         }
 
         private sealed class CityWaterRun
@@ -208,6 +225,8 @@ namespace CS2MCP
             int limit = request.TryGetInt("limit", out int rawLimit) ? math.clamp(rawLimit, 1, 2000) : 100;
             bool includeSegments = request.TryGetBool("segments", out bool rawSegments) && rawSegments;
             bool includePieces = request.TryGetBool("pieces", out bool rawPieces) && rawPieces;
+            float buildingClearance = request.TryGetFloat("buildingClearance", out float rawClearance) ? math.clamp(rawClearance, 0f, 20f) : 2f;
+            bool avoidBuildings = !request.TryGetBool("avoidBuildings", out bool rawAvoidBuildings) || rawAvoidBuildings;
 
             List<CityGridLine> xLines = BuildCityLines(minX, maxX, primary, secondary, local);
             List<CityGridLine> zLines = BuildCityLines(minZ, maxZ, primary, secondary, local);
@@ -401,6 +420,11 @@ namespace CS2MCP
                     waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical);
             }
 
+            List<CityBuildingFootprint> buildings = avoidBuildings
+                ? CollectBuildingFootprints(buildingClearance)
+                : new List<CityBuildingFootprint>();
+            List<CityExistingRoad> existingRoads = CollectExistingOrdinaryRoads();
+
             // Build grid edges, classify terrain/water, and find obstacle crossings.
             var edges = new List<CityGridEdge>();
             var candidates = new List<CityCrossingCandidate>();
@@ -413,7 +437,7 @@ namespace CS2MCP
                     float x1 = xLines[i].Coord;
                     float x2 = xLines[i + 1].Coord;
                     var edge = AddCityEdge(edges, candidates, x1, line.Coord, x2, line.Coord, line, runs, true,
-                        heightData, obstacleEdges, edgeCorridor, maxTerrainSlope);
+                        heightData, obstacleEdges, edgeCorridor, maxTerrainSlope, buildings);
                     ClassifyEdgeAgainstObstacles(edge, candidates, obstacleEdges, edgeCorridor, x1, line.Coord, x2, line.Coord);
                 }
             }
@@ -426,7 +450,7 @@ namespace CS2MCP
                     float z1 = zLines[j].Coord;
                     float z2 = zLines[j + 1].Coord;
                     var edge = AddCityEdge(edges, candidates, line.Coord, z1, line.Coord, z2, line, runs, false,
-                        heightData, obstacleEdges, edgeCorridor, maxTerrainSlope);
+                        heightData, obstacleEdges, edgeCorridor, maxTerrainSlope, buildings);
                     ClassifyEdgeAgainstObstacles(edge, candidates, obstacleEdges, edgeCorridor, line.Coord, z1, line.Coord, z2);
                 }
             }
@@ -556,16 +580,25 @@ namespace CS2MCP
                         break;
                     }
                     bool overlaps = false;
+                    bool buildingHit = false;
                     for (int k = startIndex; k < endIndex; k++)
                     {
                         int edgeId = horizontal
                             ? lineIndex * xIntervals + k
                             : verticalEdgeOffset + lineIndex * zIntervals + k;
+                        if (edges[edgeId].BuildingBlocked || edges[edgeId].BigWater || edges[edgeId].Steep)
+                        {
+                            buildingHit = true;
+                        }
                         if (edges[edgeId].TunnelReplaced || edges[edgeId].TunnelConflictRemoved)
                         {
                             overlaps = true;
-                            break;
                         }
+                    }
+                    if (buildingHit)
+                    {
+                        lastReason = "tunnel corridor would cross a building, big water or steep terrain";
+                        break;
                     }
                     if (overlaps)
                     {
@@ -686,7 +719,7 @@ namespace CS2MCP
             }
 
             int countSurface = 0, countTunnelCrossing = 0, countTunnelCorridor = 0, countTunnelConflict = 0;
-            int countBlockedObstacle = 0, countBlockedRiver = 0, countBigWater = 0, countSteep = 0;
+            int countBlockedObstacle = 0, countBlockedRiver = 0, countBlockedBuilding = 0, countBigWater = 0, countSteep = 0;
             float lengthSurface = 0f, lengthTunnel = 0f;
             foreach (CityGridEdge edge in edges)
             {
@@ -698,6 +731,10 @@ namespace CS2MCP
                 else if (edge.Steep)
                 {
                     countSteep++;
+                }
+                else if (edge.BuildingBlocked)
+                {
+                    countBlockedBuilding++;
                 }
                 else if (edge.TunnelReplaced)
                 {
@@ -812,30 +849,27 @@ namespace CS2MCP
             }
 
             List<object> pieceResults = null;
+            int existingRoadJunctionCount = 0;
             if (includePieces)
             {
                 pieceResults = new List<object>();
                 foreach (CityGridEdge edge in edges)
                 {
-                    if (edge.BigWater || edge.Steep || edge.TunnelReplaced || edge.TunnelConflictRemoved || edge.Selected
+                    if (edge.BigWater || edge.Steep || edge.BuildingBlocked || edge.TunnelReplaced || edge.TunnelConflictRemoved || edge.Selected
                         || edge.HasObstacle || edge.HasRiver)
                     {
                         continue;
                     }
                     float length = math.distance(new float2(edge.X1, edge.Z1), new float2(edge.X2, edge.Z2));
-                    pieceResults.Add(new
+                    List<float> splits = FindExistingRoadCrossings(edge, existingRoads);
+                    existingRoadJunctionCount += splits.Count;
+                    float from = 0f;
+                    foreach (float split in splits)
                     {
-                        group = "surface:" + edge.ClassName,
-                        role = "surface",
-                        prefab = edge.Prefab,
-                        x1 = Round3(edge.X1),
-                        z1 = Round3(edge.Z1),
-                        x2 = Round3(edge.X2),
-                        z2 = Round3(edge.Z2),
-                        e1 = 0f,
-                        e2 = 0f,
-                        length = Round3(length),
-                    });
+                        pieceResults.Add(MakeSurfacePiece(edge, from, split, length));
+                        from = split;
+                    }
+                    pieceResults.Add(MakeSurfacePiece(edge, from, length, length));
                 }
                 foreach (CityTunnelPlan cityPlan in tunnelPlans)
                 {
@@ -874,7 +908,7 @@ namespace CS2MCP
                     edges = edges.Count,
                     prefabs = new { primary = "Large Road", secondary = "Medium Road", local = "Small Road" },
                 },
-                parameters = new { maxTerrainSlope, waterDepth, maxWaterWidth, crossingSpacing, sampleStep },
+                parameters = new { maxTerrainSlope, waterDepth, maxWaterWidth, crossingSpacing, sampleStep, buildingClearance, avoidBuildings },
                 counts = new
                 {
                     surface = countSurface,
@@ -883,9 +917,12 @@ namespace CS2MCP
                     tunnelCrossing = countTunnelCrossing,
                     blockedObstacle = countBlockedObstacle,
                     blockedRiver = countBlockedRiver,
+                    blockedBuilding = countBlockedBuilding,
                     bigWater = countBigWater,
                     steep = countSteep,
                 },
+                buildingCount = buildings.Count,
+                existingRoadJunctionTotal = existingRoadJunctionCount,
                 lengths = new
                 {
                     surface = Round3(lengthSurface),
@@ -1131,7 +1168,8 @@ namespace CS2MCP
             TerrainHeightData heightData,
             List<ObstacleEdge> obstacleEdges,
             int[] edgeCorridor,
-            float maxTerrainSlope)
+            float maxTerrainSlope,
+            List<CityBuildingFootprint> buildings)
         {
             var edge = new CityGridEdge
             {
@@ -1145,6 +1183,11 @@ namespace CS2MCP
                 Prefab = line.Prefab,
             };
             edges.Add(edge);
+            if (buildings != null && buildings.Count > 0
+                && SegmentNearBuildings(x1, z1, x2, z2, RoadHalfWidthOf(line.Level), buildings))
+            {
+                edge.BuildingBlocked = true;
+            }
             float a = horizontal ? x1 : z1;
             float b = horizontal ? x2 : z2;
             float lo = math.min(a, b);
@@ -1162,7 +1205,7 @@ namespace CS2MCP
                 else if (!edge.BigWater)
                 {
                     edge.HasRiver = true;
-                    if (run.CorridorId >= 0)
+                    if (run.CorridorId >= 0 && !edge.BuildingBlocked)
                     {
                         float overlapStart = math.max(lo, run.Start);
                         float overlapEnd = math.min(hi, run.End);
@@ -1181,7 +1224,7 @@ namespace CS2MCP
                     }
                 }
             }
-            if (!edge.BigWater)
+            if (!edge.BigWater && !edge.BuildingBlocked)
             {
                 float midX = (x1 + x2) * 0.5f;
                 float midZ = (z1 + z2) * 0.5f;
@@ -1205,7 +1248,7 @@ namespace CS2MCP
             float x2,
             float z2)
         {
-            if (edge.BigWater || edge.Steep)
+            if (edge.BigWater || edge.Steep || edge.BuildingBlocked)
             {
                 return;
             }
@@ -1262,6 +1305,191 @@ namespace CS2MCP
                     prev = cur;
                 }
             }
+        }
+
+        private static float RoadHalfWidthOf(int level)
+        {
+            switch (level)
+            {
+                case 0: return 16f;
+                case 1: return 12f;
+                default: return 8f;
+            }
+        }
+
+        private static bool SegmentNearBuildings(
+            float x1,
+            float z1,
+            float x2,
+            float z2,
+            float halfWidth,
+            List<CityBuildingFootprint> buildings)
+        {
+            float2 a = new float2(x1, z1);
+            float2 b = new float2(x2, z2);
+            float2 delta = b - a;
+            float lengthSq = math.lengthsq(delta);
+            if (lengthSq < 1e-6f)
+            {
+                return false;
+            }
+            foreach (CityBuildingFootprint building in buildings)
+            {
+                float2 center = new float2(building.X, building.Z);
+                float t = math.clamp(math.dot(center - a, delta) / lengthSq, 0f, 1f);
+                float2 nearest = a + delta * t;
+                if (math.distance(center, nearest) <= building.Radius + halfWidth)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private List<CityBuildingFootprint> CollectBuildingFootprints(float clearance)
+        {
+            var result = new List<CityBuildingFootprint>();
+            using (NativeArray<Entity> entities = PlacedBuildingQuery.ToEntityArray(Allocator.Temp))
+            {
+                foreach (Entity entity in entities)
+                {
+                    if (!EntityManager.HasComponent<Transform>(entity) || !EntityManager.HasComponent<PrefabRef>(entity))
+                    {
+                        continue;
+                    }
+                    Transform transform = EntityManager.GetComponentData<Transform>(entity);
+                    PrefabRef prefabRef = EntityManager.GetComponentData<PrefabRef>(entity);
+                    float radius = 4f;
+                    if (EntityManager.HasComponent<ObjectGeometryData>(prefabRef.m_Prefab))
+                    {
+                        ObjectGeometryData geometry = EntityManager.GetComponentData<ObjectGeometryData>(prefabRef.m_Prefab);
+                        float3 size = geometry.m_Bounds.max - geometry.m_Bounds.min;
+                        radius = 0.5f * math.length(size.xz);
+                    }
+                    result.Add(new CityBuildingFootprint
+                    {
+                        X = transform.m_Position.x,
+                        Z = transform.m_Position.z,
+                        Radius = radius + clearance,
+                    });
+                }
+            }
+            return result;
+        }
+
+        private List<CityExistingRoad> CollectExistingOrdinaryRoads()
+        {
+            var result = new List<CityExistingRoad>();
+            PrefabSystem prefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
+            using (NativeArray<Entity> entities = PlacedRoadQuery.ToEntityArray(Allocator.Temp))
+            {
+                foreach (Entity entity in entities)
+                {
+                    PrefabRef prefabRef = EntityManager.GetComponentData<PrefabRef>(entity);
+                    PrefabBase prefab = prefabSystem.GetPrefab<PrefabBase>(prefabRef.m_Prefab);
+                    if (prefab == null || !(prefab is RoadPrefab))
+                    {
+                        continue;
+                    }
+                    if (prefab.name.IndexOf("Highway", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        continue;
+                    }
+                    if (!EntityManager.HasComponent<Curve>(entity))
+                    {
+                        continue;
+                    }
+                    Bezier4x3 bezier = EntityManager.GetComponentData<Curve>(entity).m_Bezier;
+                    float2 min = math.min(math.min(bezier.a.xz, bezier.b.xz), math.min(bezier.c.xz, bezier.d.xz));
+                    float2 max = math.max(math.max(bezier.a.xz, bezier.b.xz), math.max(bezier.c.xz, bezier.d.xz));
+                    result.Add(new CityExistingRoad { Bezier = bezier, Min = min, Max = max });
+                }
+            }
+            return result;
+        }
+
+        private static List<float> FindExistingRoadCrossings(CityGridEdge edge, List<CityExistingRoad> roads)
+        {
+            var result = new List<float>();
+            if (roads == null || roads.Count == 0)
+            {
+                return result;
+            }
+            float2 a = new float2(edge.X1, edge.Z1);
+            float2 b = new float2(edge.X2, edge.Z2);
+            float2 routeVec = b - a;
+            float length = math.length(routeVec);
+            if (length < 1e-4f)
+            {
+                return result;
+            }
+            float minX = math.min(edge.X1, edge.X2) - 1f;
+            float maxX = math.max(edge.X1, edge.X2) + 1f;
+            float minZ = math.min(edge.Z1, edge.Z2) - 1f;
+            float maxZ = math.max(edge.Z1, edge.Z2) + 1f;
+            foreach (CityExistingRoad road in roads)
+            {
+                if (road.Max.x < minX || road.Min.x > maxX || road.Max.y < minZ || road.Min.y > maxZ)
+                {
+                    continue;
+                }
+                float2 prev = MathUtils.Position(road.Bezier, 0f).xz;
+                for (int k = 1; k <= 8; k++)
+                {
+                    float2 cur = MathUtils.Position(road.Bezier, k / 8f).xz;
+                    float2 seg = cur - prev;
+                    float denom = routeVec.x * seg.y - routeVec.y * seg.x;
+                    if (math.abs(denom) > 1e-6f)
+                    {
+                        float2 delta = prev - a;
+                        float routeT = (delta.x * seg.y - delta.y * seg.x) / denom;
+                        float roadT = (delta.x * routeVec.y - delta.y * routeVec.x) / denom;
+                        if (routeT >= 0f && routeT <= 1f && roadT >= 0f && roadT <= 1f)
+                        {
+                            float station = routeT * length;
+                            if (station > 10f && station < length - 10f)
+                            {
+                                result.Add(station);
+                            }
+                        }
+                    }
+                    prev = cur;
+                }
+            }
+            if (result.Count > 1)
+            {
+                result.Sort();
+                for (int i = result.Count - 1; i > 0; i--)
+                {
+                    if (result[i] - result[i - 1] < 0.5f)
+                    {
+                        result.RemoveAt(i);
+                    }
+                }
+            }
+            return result;
+        }
+
+        private static object MakeSurfacePiece(CityGridEdge edge, float from, float to, float length)
+        {
+            float2 a = new float2(edge.X1, edge.Z1);
+            float2 b = new float2(edge.X2, edge.Z2);
+            float2 dir = (b - a) / length;
+            float2 p1 = a + dir * from;
+            float2 p2 = a + dir * to;
+            return new
+            {
+                group = "surface:" + edge.ClassName,
+                role = "surface",
+                prefab = edge.Prefab,
+                x1 = Round3(p1.x),
+                z1 = Round3(p1.y),
+                x2 = Round3(p2.x),
+                z2 = Round3(p2.y),
+                e1 = 0f,
+                e2 = 0f,
+                length = Round3(to - from),
+            };
         }
     }
 }

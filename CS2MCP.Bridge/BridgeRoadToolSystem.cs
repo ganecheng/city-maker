@@ -358,6 +358,8 @@ namespace CS2MCP
             var segments = new List<object>();
             var nodes = new List<Entity>();
             Bezier4x2 course = m_BuildCurve.xz;
+            float2 courseMin = math.min(math.min(m_BuildCurve.a.xz, m_BuildCurve.b.xz), math.min(m_BuildCurve.c.xz, m_BuildCurve.d.xz)) - 2f;
+            float2 courseMax = math.max(math.max(m_BuildCurve.a.xz, m_BuildCurve.b.xz), math.max(m_BuildCurve.c.xz, m_BuildCurve.d.xz)) + 2f;
             using (NativeArray<Entity> edges = m_EdgeQuery.ToEntityArray(Allocator.Temp))
             using (NativeArray<Curve> curves = m_EdgeQuery.ToComponentDataArray<Curve>(Allocator.Temp))
             using (NativeArray<PrefabRef> prefabs = m_EdgeQuery.ToComponentDataArray<PrefabRef>(Allocator.Temp))
@@ -369,6 +371,11 @@ namespace CS2MCP
                         continue;
                     }
                     Bezier4x3 bezier = curves[i].m_Bezier;
+                    if (math.any(bezier.a.xz < courseMin) || math.any(bezier.a.xz > courseMax)
+                        || math.any(bezier.d.xz < courseMin) || math.any(bezier.d.xz > courseMax))
+                    {
+                        continue;
+                    }
                     if (MathUtils.Distance(course, bezier.a.xz, out _) > 2f || MathUtils.Distance(course, bezier.d.xz, out _) > 2f
                         || MathUtils.Distance(course, MathUtils.Position(bezier, 0.5f).xz, out _) > 2f)
                     {

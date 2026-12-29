@@ -72,6 +72,29 @@
   word-break: break-all;
 }
 
+.failures {
+  margin-top: 8rem;
+  padding: 6rem 8rem;
+  border-radius: 4rem;
+  background: rgba(90, 30, 20, 0.55);
+  border: 1px solid rgba(255, 140, 110, 0.35);
+}
+
+.failureTitle {
+  font-size: 11rem;
+  font-weight: 700;
+  color: #ffb199;
+  margin-bottom: 4rem;
+}
+
+.failureItem {
+  font-size: 11rem;
+  line-height: 1.35;
+  color: #ffe2d8;
+  word-break: break-all;
+  margin-top: 2rem;
+}
+
 .actions {
   display: flex;
   gap: 8rem;
