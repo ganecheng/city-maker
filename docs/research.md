@@ -792,3 +792,28 @@ C#）：
 - 收尾：C# 构建通过；测试城市 `PlanReview1/2/3` 的 ledger 已删除；游戏与 Steam 已关闭、
   设置已还原；未提交改动 `CS2MCP.Bridge/RequestHandlers.CityPlan.cs`、`docs/research.md` §25、
   `docs/roadmap.md`。
+
+## 26. `allowSteepCorridor` 既有路交叉保护与转正评估（2026-12-29 实测）
+
+- 问题定位：§25 中 `allowSteepCorridor=true` 的 2 条 `OverlapExisting` 失败源于新增的
+  x=-625 河流通道路线把该处地面网格边替换为隧道，从而覆盖/切断了旁边既有斜向 Medium Road
+  与网格的平交连接（`FindExistingRoadCrossings` 只切分地面件，不作用于隧道走廊）。
+- 修复：新增 `SegmentCrossesExistingRoad`（既有路 Bezier 16 段折线与走廊边求交，带包围盒预筛），
+  在隧道走廊跨度检查中新增 `existingRoadCrossing` 阻断类型；走廊不再覆盖与既有普通路相交的
+  网格边，既有路交叉/平交连接保留。
+- 规划对比（River Valley 新档，`maxTerrainSlope=0.15`，备选选点开启）：
+  - 默认（`allowSteepCorridor=false`）：`surface=11699, tunnelCorridor=163, tunnelConflictBreak=138`，
+    `selected=46, plans=23, failures=22`（全部 steep）；加保护后与 §25 完全一致，无回归。
+  - `allowSteepCorridor=true`：`surface=11580, tunnelCorridor=226, tunnelConflictBreak=226`，
+    `selected=46, plans=36, failures=8`（`bigWater 5 + existingRoadCrossing 1 + overlap 1 +
+    tunnelPlan 1`）。
+- 实跑验证：
+  - `allowSteepCorridor=true`（`SteepFix1`）：11758 件，**成功 11758 / 失败 0**，账本 11934，
+    约 5.5 秒（此前 2 条 `OverlapExisting` 已消失）；
+  - 默认（`SteepFix2`）：11812 件，**成功 11812 / 失败 0**，账本 11899，约 5.05 秒（无回归）。
+- 转正决定：**暂不默认开启 `allowSteepCorridor`**。虽然它把隧道失败 22 → 8、隧道计划 23 → 36，
+  但现在安全无失败；代价是坡道冲突删边 `tunnelConflictBreak` 138 → 226（+88 条、约 +44 个坡道
+  顶点），每多修 13 条障碍穿越却增加约 44 处垂直路断头，净连通性不划算。保留查询参数，待
+  B2 坡道冲突策略（按覆土深度收窄/跨线桥）完成后再转正复测。
+- 收尾：C# 构建通过；测试城市 `SteepFix1/2` ledger 已删除；游戏与 Steam 已关闭、设置已还原；
+  未提交改动 `CS2MCP.Bridge/RequestHandlers.CityPlan.cs`、`docs/research.md` §26、`docs/roadmap.md`。

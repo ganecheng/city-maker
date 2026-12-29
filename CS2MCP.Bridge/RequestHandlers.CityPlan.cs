@@ -684,6 +684,11 @@ namespace CS2MCP
                         {
                             blockerKind = "existingRoad";
                         }
+                        else if (existingRoads != null && existingRoads.Count > 0
+                            && SegmentCrossesExistingRoad(spanEdge.X1, spanEdge.Z1, spanEdge.X2, spanEdge.Z2, existingRoads))
+                        {
+                            blockerKind = "existingRoadCrossing";
+                        }
                         if (blockerKind != null && !blockers.Contains(blockerKind))
                         {
                             blockers.Add(blockerKind);
@@ -1484,6 +1489,48 @@ namespace CS2MCP
             }
         }
 
+
+        private static bool SegmentCrossesExistingRoad(
+            float x1,
+            float z1,
+            float x2,
+            float z2,
+            List<CityExistingRoad> roads)
+        {
+            float2 a = new float2(x1, z1);
+            float2 b = new float2(x2, z2);
+            float2 routeVec = b - a;
+            float minX = math.min(x1, x2);
+            float maxX = math.max(x1, x2);
+            float minZ = math.min(z1, z2);
+            float maxZ = math.max(z1, z2);
+            foreach (CityExistingRoad road in roads)
+            {
+                if (road.Max.x < minX || road.Min.x > maxX || road.Max.y < minZ || road.Min.y > maxZ)
+                {
+                    continue;
+                }
+                float2 prev = MathUtils.Position(road.Bezier, 0f).xz;
+                for (int k = 1; k <= 16; k++)
+                {
+                    float2 cur = MathUtils.Position(road.Bezier, k / 16f).xz;
+                    float2 seg = cur - prev;
+                    float denom = routeVec.x * seg.y - routeVec.y * seg.x;
+                    if (math.abs(denom) > 1e-6f)
+                    {
+                        float2 delta = prev - a;
+                        float routeT = (delta.x * seg.y - delta.y * seg.x) / denom;
+                        float roadT = (delta.x * routeVec.y - delta.y * routeVec.x) / denom;
+                        if (routeT >= 0f && routeT <= 1f && roadT >= 0f && roadT <= 1f)
+                        {
+                            return true;
+                        }
+                    }
+                    prev = cur;
+                }
+            }
+            return false;
+        }
 
         private static bool SegmentOverlapsExistingRoad(
             float x1,
