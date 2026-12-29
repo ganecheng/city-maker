@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Newtonsoft.Json.Linq;
+using Unity.Entities;
 
 namespace CS2MCP
 {
@@ -10,6 +11,16 @@ namespace CS2MCP
     /// </summary>
     public sealed partial class RequestHandlers
     {
+        internal bool TryResolveNetPrefab(string prefabName, out Entity prefabEntity)
+        {
+            prefabEntity = Entity.Null;
+            if (string.IsNullOrEmpty(prefabName))
+            {
+                return false;
+            }
+            return TryFindPrefabByName(NetPrefabQuery, prefabName, out prefabEntity, out _);
+        }
+
         private static string CityMakerPlanQuery(BridgeRequest request)
         {
             var parts = new List<string>();

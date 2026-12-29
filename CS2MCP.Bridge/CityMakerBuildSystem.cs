@@ -14,6 +14,7 @@ using Game.Simulation;
 using Newtonsoft.Json.Linq;
 using Unity.Collections;
 using Unity.Entities;
+using Unity.Mathematics;
 using UnityEngine.Scripting;
 
 namespace CS2MCP
@@ -25,7 +26,7 @@ namespace CS2MCP
     /// ledger of built road segments for "regenerate" (demolish via /build/demolish
     /// then build again). Exposed to the UI bindings and /citymaker/* dev endpoints.
     /// </summary>
-    public sealed class CityMakerBuildSystem : GameSystemBase
+    public sealed partial class CityMakerBuildSystem : GameSystemBase
     {
         private const float CleanupGapSeconds = 0.02f;
         private const float CleanupBusyRetrySeconds = 0.2f;
@@ -84,6 +85,7 @@ namespace CS2MCP
                     ComponentType.ReadOnly<Deleted>(),
                 },
             });
+            InitializeBatch();
         }
 
         [Preserve]
@@ -107,6 +109,7 @@ namespace CS2MCP
             m_LastTotal = 0;
             m_LastBuilt = 0;
             m_LastFailed = 0;
+            ResetBatchState();
         }
 
         private RequestHandlers GetHandlers()
@@ -371,7 +374,7 @@ namespace CS2MCP
                 error = "正在清理旧道路，请稍候";
                 return false;
             }
-            if (m_Job != null && !BridgeGridBuilderSystem.IsFinished(m_Job))
+            if (BatchActive || (m_Job != null && !BridgeGridBuilderSystem.IsFinished(m_Job)))
             {
                 error = "已有生成任务进行中";
                 return false;
@@ -392,6 +395,13 @@ namespace CS2MCP
             {
                 error = "正在清理旧道路，无法停止";
                 return false;
+            }
+            if (BatchActive)
+            {
+                m_BatchStopRequested = true;
+                m_State = "stopping";
+                m_Message = "正在停止…";
+                return true;
             }
             if (m_Job == null || BridgeGridBuilderSystem.IsFinished(m_Job))
             {
@@ -414,6 +424,15 @@ namespace CS2MCP
                 m_AfterCleanupQuery = safeQuery;
                 m_StartAfterCleanup = true;
                 m_Message = "清理完成后将重新生成";
+                return true;
+            }
+            if (BatchActive)
+            {
+                m_RegeneratePending = true;
+                m_PendingQuery = safeQuery;
+                m_BatchStopRequested = true;
+                m_State = "stopping";
+                m_Message = "停止当前批量任务后清理并重新生成…";
                 return true;
             }
             if (m_Job != null && !BridgeGridBuilderSystem.IsFinished(m_Job))
@@ -447,21 +466,14 @@ namespace CS2MCP
                 return false;
             }
             PauseSimulation();
-            m_Job = job;
+            m_Job = null;
             m_Failures = new JArray();
             m_LastProcessed = 0;
             m_LastTotal = job.Pieces.Count;
             m_LastBuilt = 0;
             m_LastFailed = 0;
-            m_State = "running";
-            m_Message = $"开始建设：共 {job.Pieces.Count} 段";
-            Mod.Log.Info($"CityMaker build submitted: {job.Pieces.Count} pieces (query='{query}')");
-            m_GridBuilder.Submit(job, handlers);
-            if (job.Pieces.Count == 0)
-            {
-                // GridBuilder will finish it as done on the next ToolUpdate.
-                m_Message = "规划结果为空（没有可建路段）";
-            }
+            Mod.Log.Info($"CityMaker build submitted: {job.Pieces.Count} pieces via batch definitions (query='{query}')");
+            BeginBatchBuild(job);
             return true;
         }
 
@@ -599,6 +611,9 @@ namespace CS2MCP
             m_CleanupRemoved = 0;
             m_CleanupFailed = 0;
             m_CleanupInFlight = null;
+            m_CleanupBatchQueued = false;
+            m_CleanupBatchExpected = 0;
+            m_CleanupWaitFrames = 0;
             m_CleanupNotBefore = UnityEngine.Time.realtimeSinceStartup;
             m_Cleaning = true;
             m_StartAfterCleanup = startAfter;
@@ -607,6 +622,10 @@ namespace CS2MCP
             m_State = "cleaning";
             m_Message = $"清理旧道路：0/{m_CleanupQueue.Count}";
             Mod.Log.Info($"CityMaker cleanup started: {m_CleanupQueue.Count} roads");
+            if (m_CleanupQueue.Count == 0)
+            {
+                FinishCleanup();
+            }
         }
 
         private void StepCleanup(float now)
@@ -715,12 +734,19 @@ namespace CS2MCP
 
         private void FinalizeJob(GridJob job)
         {
-            int built = job.Count("ok");
-            int failed = job.Count("failed");
-            int cancelled = job.Count("cancelled");
+            List<GridPiece> pieces = m_FallbackOverBatch ? m_BatchPieces : job.Pieces;
+            int built = 0;
+            int failed = 0;
+            int cancelled = 0;
+            foreach (GridPiece p in pieces)
+            {
+                if (p.Status == "ok") built++;
+                else if (p.Status == "failed") failed++;
+                else if (p.Status == "cancelled") cancelled++;
+            }
             var failures = new JArray();
             var failureGroups = new Dictionary<string, int>();
-            foreach (GridPiece piece in job.Pieces)
+            foreach (GridPiece piece in pieces)
             {
                 if (piece.Status == "failed")
                 {
@@ -764,8 +790,8 @@ namespace CS2MCP
                 Mod.Log.Warn($"CityMaker failures ({failed}): " + string.Join(" | ", lines.GetRange(0, System.Math.Min(5, lines.Count))));
             }
             SaveLedger();
-            m_LastProcessed = job.Pieces.Count;
-            m_LastTotal = job.Pieces.Count;
+            m_LastProcessed = pieces.Count;
+            m_LastTotal = pieces.Count;
             m_LastBuilt = built;
             m_LastFailed = failed;
             m_Job = null;
@@ -783,6 +809,15 @@ namespace CS2MCP
                 m_Message = $"失败：{job.Error ?? job.Summary ?? "unknown"}";
             }
             Mod.Log.Info($"CityMaker job finished: state={job.State} built={built} failed={failed} cancelled={cancelled} ledger={m_Ledger.Count} note={job.Error}");
+            if (m_FallbackOverBatch)
+            {
+                m_FallbackOverBatch = false;
+                m_BatchPieces.Clear();
+                m_BatchTotal = 0;
+                m_BatchWaiting = false;
+                m_BatchNeedsSubmit = false;
+                m_BatchStopRequested = false;
+            }
             if (m_RegeneratePending)
             {
                 m_RegeneratePending = false;
@@ -800,6 +835,14 @@ namespace CS2MCP
             try
             {
                 EnsureLedgerLoaded();
+                if (m_BatchNeedsSubmit)
+                {
+                    SubmitBatchDefinitions();
+                }
+                if (m_BatchWaiting)
+                {
+                    StepBatchCreate();
+                }
                 if (m_Job != null && BridgeGridBuilderSystem.IsFinished(m_Job))
                 {
                     FinalizeJob(m_Job);
@@ -829,6 +872,35 @@ namespace CS2MCP
                 total = m_CleanupQueue.Count;
                 built = m_CleanupRemoved;
                 failed = m_CleanupFailed;
+            }
+            else if (BatchActive)
+            {
+                if (state != "stopping")
+                {
+                    state = "running";
+                }
+                processed = m_BatchProcessed;
+                total = m_BatchTotal;
+                built = 0;
+                failed = 0;
+            }
+            else if (m_FallbackOverBatch && m_Job != null)
+            {
+                if (state != "stopping")
+                {
+                    state = "running";
+                }
+                processed = math.clamp((m_BatchTotal - m_Job.Pieces.Count) + m_Job.NextPiece, 0, m_BatchTotal);
+                total = m_BatchTotal;
+                int b = 0;
+                int f = 0;
+                foreach (GridPiece p in m_BatchPieces)
+                {
+                    if (p.Status == "ok") b++;
+                    else if (p.Status == "failed") f++;
+                }
+                built = b;
+                failed = f;
             }
             else if (m_Job != null && !BridgeGridBuilderSystem.IsFinished(m_Job))
             {

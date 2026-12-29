@@ -626,3 +626,40 @@ C#）：
 后续仍需：A5 复测；OverlapExisting 的主因（既有普通路贴近/平行、地图边缘外部道路或相邻新路
 近距离重叠）需要在规划期对既有普通路做走廊避让（与 A4 建筑避让类似），然后进入 P1 的
 批量 `CreationDefinition + NetCourse` 提速。
+
+## 21. 既有路避让、批量 NetCourse 创建与清理尝试（2026-12-29 实测）
+
+### 21.1 既有普通道路走廊避让
+
+- `CityExistingRoad` 记录 `NetGeometryData.m_DefaultWidth` 宽度；新增 `SegmentOverlapsExistingRoad`：
+  当新网格边与既有普通路夹角 sin < 0.35（约 20°）且最小端点距离 < 新路半宽 + 既有路半宽 + 1.5 m 时
+  判 `ExistingRoadBlocked`（近/平行重叠）；垂直相交仍按 A3 切分接入。
+- `ExistingRoadBlocked` 进入 counts（`blockedExistingRoad`）、不参与障碍/河流候选、不生成 pieces、
+  隧道走廊跨度避开；结果删除/阻断既有路附近的网格段（本地测试中原先会覆盖既有 Medium Road 的
+  Large Road 段被正确挡住）。
+
+### 21.2 批量 `CreationDefinition + NetCourse` 创建（成功）
+
+- 新增 `CityMakerBatch.cs`（`CityMakerBuildSystem` 改 partial 并注册到 ToolUpdate），带自定义标签组件
+  `CityMakerDefinition`：一帧内用 `EntityManager.CreateEntity(archetype, N)` + `SetComponentData` 创建
+  全部 `CreationDefinition + NetCourse + Updated + CityMakerDefinition`（`CreationFlags.Permanent`；
+  `CoursePosFlags.IsFirst/IsLast` 不带 FreeHeight；端点 y=terrain+e；`m_Elevation` 用 |
+  e|≥1m 的端点高差；曲线为直线贝塞尔，tangent=delta/3）——全部定义必须同帧提交，避免 CS2 将跨帧新点
+  并入旧节点。
+- 等待 `CreationDefinition+NetCourse+Updated+CityMakerDefinition` 查询清零后再静置 30 帧；用 32 m 网格
+  空间哈希把计划段与新增边匹配（prefab 同名 + 起/中/末三点 XZ 到计划段距离 ≤3.5 m）；匹配边写入账本并
+  把段标 ok；未被游戏应用的段用 `BridgeGridBuilderSystem` 原生管线回退重试并得到具体 validation 错误。
+- 小区域（x -800..-600,z -100..200，4 段）：批量直接应用 2 段，另 2 段回退成功，4/4 成功（总耗时 <0.1 秒）。
+- **全图实测（BatchTest3，9737 段）**：一次提交；批处理约 2.9 秒应用 9674 段（99.4%），63 段回退原生管线
+  约 4.6 秒，**总耗时约 7.6 秒**：成功 9717 / 失败 20 / 账本 9752；模拟恢复 1.0；`/city/roads` 总数 10177；
+  节点检查（如 (-625,125) 2 路、(-750,125) 4 路）连通正常。相比 13:01 / 11:24 / 5:26 的逐段方案提升
+  约 40–100 倍。
+- 失败 20 的原因由回退给出：InvalidShape、OverlapExisting、SteepSlope+TightCurve+OverlapExisting、
+  NotEnoughClearance、both ends snap same junction、segment after snapping 2m < 4m 等少量边缘件。
+
+### 21.3 批量清理（尝试失败，已回退）
+
+- 曾尝试对账本中的边批量 `EntityManager.AddComponent<Deleted>` + `Updated` 直接删除：清理瞬间完成，
+  但游戏随后发生原生崩溃（Native Crash；13:14 与 13:17 附近各复现一次），判定为不可用，已回退到原先
+  逐条 `/build/demolish` 推土机管线（安全但全图 9700+ 条预计较慢）。
+- 后续需改走原生推土机批量定义或其它安全清理路径；目前“重新生成”的清理阶段仍是逐条推土机。
