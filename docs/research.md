@@ -985,3 +985,39 @@ C#）：
   tunnelFailuresByBlocker={steep:26}`；最终 **11215 件成功 / 失败 0**，账本 11255。
   C# 与 UI webpack 构建通过。
 - 收尾：测试 ledger `B3Test1` 已删除；游戏与 Steam 已关闭、设置已还原。
+
+## 32. 参数配置（2C）与 README 文档（6B）（2026-12-30）
+
+- 用户决策：2C（`config.json` 配置文件 + CM 面板双向读写）、4A（暂不加严车辆验证）、
+  6B（更新 README 文档）。未选提交/P2/上游回馈，本次未动。
+- 2C 实现：
+  - 新增 `CityMakerConfig.cs`：默认值（primary 500 / secondary 250 / local 125、
+    maxTerrainSlope 0.15、waterDepth 0.5、maxWaterWidth 180、crossingSpacing 1000、
+    sampleStep 25、buildingClearance 2、avoidBuildings true、allowSteepCorridor false、
+    junctionClearance 44、edgeMargin 125、obstacleClearance 8、riverBankClearance 8），
+    路径 `ModsData/CityMaker/config.json`；缺失时自动生成；读取时 Apply+Sanitize 范围校验，
+    保存为缩进 JSON。
+  - `RequestHandlers.CityPlan.PlanCity`：所有参数在查询参数未提供时读取 `CityMakerConfig.Load()`
+    默认值；查询参数仍可临时覆盖。
+  - `CityMakerUISystem`：新增 `configState` ValueBinding（JSON）与 `setConfig`
+    TriggerBinding（JSON patch）；保存后原子写回 config.json 并刷新绑定；每 1 秒检查
+    config.json 修改时间，外部编辑会自动重新加载到面板。
+  - UI `cityMakerTopLeft.tsx/.module.scss`：面板增加可折叠“参数设置（保存后下次生成生效）”
+    表单（13 个数值字段 + `allowSteepCorridor` / `avoidBuildings` 复选框），“保存参数”
+    通过 setConfig 写入配置文件，“恢复默认值”填充默认草稿后保存；面板高度限制 780 rem 可滚动。
+- 实机验证（`ConfigTest1`，River Valley）：
+  - 进入城市后自动创建 `ModsData/CityMaker/config.json`（默认值与上表一致）；
+  - 修改 config：`maxTerrainSlope=0.16, junctionClearance=50`，`/plan/city?limit=1` 返回
+    `parameters.maxTerrainSlope=0.16, junctionClearance=50`，`steep=11917`、`conflicts=158`；
+  - 查询覆盖：`/plan/city?limit=1&maxTerrainSlope=0.12&junctionClearance=40` 返回
+    `0.12 / 40`，`steep=14712`、`conflicts=147`；
+  - 恢复默认后 `/plan/city` 返回 `0.15 / 44`，`steep=12485`；
+  - 默认配置全图生成：**11215 件成功 / 失败 0**，账本 11255，status.plan 正常；
+  - C# / UI webpack 构建通过；测试 ledger 已删除，游戏与 Steam 已关闭、设置已还原。
+- 6B：`README.md` 已重写，包含功能、安装（已构建版本/源码构建）、使用步骤、CM 面板、
+  `config.json` 全字段默认值表、已知限制（既有路避让、无互通/桥、坡道断头、车辆验证范围、
+  13 张内置地图验证）与目录/调试/许可说明。
+- 当前未提交改动：`CityMakerConfig.cs`、`RequestHandlers.CityPlan.cs`、
+  `CityMakerUISystem.cs`、`ui/src/mods/cityMakerTopLeft.tsx`、
+  `ui/src/mods/cityMakerTopLeft.module.scss`、`README.md`、`docs/research.md`、
+  `docs/roadmap.md`。

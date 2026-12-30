@@ -364,9 +364,10 @@ namespace CS2MCP
                 return error;
             }
 
-            int primary = request.TryGetInt("primary", out int rawPrimary) ? math.clamp(rawPrimary, 0, 5000) : 500;
-            int secondary = request.TryGetInt("secondary", out int rawSecondary) ? math.clamp(rawSecondary, 0, 5000) : 250;
-            int local = request.TryGetInt("local", out int rawLocal) ? math.clamp(rawLocal, 0, 5000) : 125;
+            CityMakerConfig config = CityMakerConfig.Load();
+            int primary = request.TryGetInt("primary", out int rawPrimary) ? math.clamp(rawPrimary, 0, 5000) : config.Primary;
+            int secondary = request.TryGetInt("secondary", out int rawSecondary) ? math.clamp(rawSecondary, 0, 5000) : config.Secondary;
+            int local = request.TryGetInt("local", out int rawLocal) ? math.clamp(rawLocal, 0, 5000) : config.Local;
             if (primary == 0 && secondary == 0 && local == 0)
             {
                 return BridgeResponse.Error(400, "at least one of primary/secondary/local spacing must be > 0");
@@ -380,21 +381,25 @@ namespace CS2MCP
             {
                 return BridgeResponse.Error(400, "region is empty: require minX < maxX and minZ < maxZ");
             }
-            float maxTerrainSlope = request.TryGetFloat("maxTerrainSlope", out float rawSlope) ? math.clamp(rawSlope, 0.02f, 0.5f) : 0.15f;
-            float waterDepth = request.TryGetFloat("waterDepth", out float rawWaterDepth) ? math.max(0.05f, rawWaterDepth) : 0.5f;
-            float maxWaterWidth = request.TryGetFloat("maxWaterWidth", out float rawMaxWaterWidth) ? math.max(20f, rawMaxWaterWidth) : 180f;
-            float crossingSpacing = request.TryGetFloat("crossingSpacing", out float rawSpacing) ? math.clamp(rawSpacing, 100f, 5000f) : 1000f;
-            float sampleStep = request.TryGetFloat("sampleStep", out float rawSampleStep) ? math.clamp(rawSampleStep, 5f, 100f) : 25f;
+            float maxTerrainSlope = request.TryGetFloat("maxTerrainSlope", out float rawSlope) ? math.clamp(rawSlope, 0.02f, 0.5f) : config.MaxTerrainSlope;
+            float waterDepth = request.TryGetFloat("waterDepth", out float rawWaterDepth) ? math.max(0.05f, rawWaterDepth) : config.WaterDepth;
+            float maxWaterWidth = request.TryGetFloat("maxWaterWidth", out float rawMaxWaterWidth) ? math.max(20f, rawMaxWaterWidth) : config.MaxWaterWidth;
+            float crossingSpacing = request.TryGetFloat("crossingSpacing", out float rawSpacing) ? math.clamp(rawSpacing, 100f, 5000f) : config.CrossingSpacing;
+            float sampleStep = request.TryGetFloat("sampleStep", out float rawSampleStep) ? math.clamp(rawSampleStep, 5f, 100f) : config.SampleStep;
             int limit = request.TryGetInt("limit", out int rawLimit) ? math.clamp(rawLimit, 1, 2000) : 100;
             bool includeSegments = request.TryGetBool("segments", out bool rawSegments) && rawSegments;
             bool includePieces = request.TryGetBool("pieces", out bool rawPieces) && rawPieces;
-            bool allowSteepCorridor = request.TryGetBool("allowSteepCorridor", out bool rawAllowSteepCorridor) && rawAllowSteepCorridor;
-            float buildingClearance = request.TryGetFloat("buildingClearance", out float rawClearance) ? math.clamp(rawClearance, 0f, 20f) : 2f;
-            bool avoidBuildings = !request.TryGetBool("avoidBuildings", out bool rawAvoidBuildings) || rawAvoidBuildings;
-            float junctionClearance = request.TryGetFloat("junctionClearance", out float rawJunctionClearance) ? math.clamp(rawJunctionClearance, 0f, 100f) : 44f;
-            float edgeMargin = request.TryGetFloat("edgeMargin", out float rawEdgeMargin) ? math.clamp(rawEdgeMargin, 0f, 1000f) : 125f;
-            float obstacleClearance = request.TryGetFloat("obstacleClearance", out float rawObstacleClearance) ? math.clamp(rawObstacleClearance, 0f, 100f) : 8f;
-            float riverBankClearance = request.TryGetFloat("riverBankClearance", out float rawRiverBankClearance) ? math.clamp(rawRiverBankClearance, 0f, 100f) : 8f;
+            bool allowSteepCorridor = request.TryGetBool("allowSteepCorridor", out bool rawAllowSteepCorridor)
+                ? rawAllowSteepCorridor
+                : config.AllowSteepCorridor;
+            float buildingClearance = request.TryGetFloat("buildingClearance", out float rawClearance) ? math.clamp(rawClearance, 0f, 20f) : config.BuildingClearance;
+            bool avoidBuildings = request.TryGetBool("avoidBuildings", out bool rawAvoidBuildings)
+                ? rawAvoidBuildings
+                : config.AvoidBuildings;
+            float junctionClearance = request.TryGetFloat("junctionClearance", out float rawJunctionClearance) ? math.clamp(rawJunctionClearance, 0f, 100f) : config.JunctionClearance;
+            float edgeMargin = request.TryGetFloat("edgeMargin", out float rawEdgeMargin) ? math.clamp(rawEdgeMargin, 0f, 1000f) : config.EdgeMargin;
+            float obstacleClearance = request.TryGetFloat("obstacleClearance", out float rawObstacleClearance) ? math.clamp(rawObstacleClearance, 0f, 100f) : config.ObstacleClearance;
+            float riverBankClearance = request.TryGetFloat("riverBankClearance", out float rawRiverBankClearance) ? math.clamp(rawRiverBankClearance, 0f, 100f) : config.RiverBankClearance;
 
             float lineMinX = minX <= -mapHalf + 0.01f ? -mapHalf + edgeMargin : minX;
             float lineMaxX = maxX >= mapHalf - 0.01f ? mapHalf - edgeMargin : maxX;

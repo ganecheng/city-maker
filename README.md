@@ -1,63 +1,136 @@
 # city-maker
 
-Cities: Skylines II 模组：自动在全图生成道路，遇到高速公路、铁路、输电线、河流时自动
-下穿隧道，并自动连接路口。
+Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到高速公路、铁路、输电线、
+河流时自动下穿隧道，并自动连接路口。
 
-当前状态：Phase 0（基座搭建与首次实机验证）。
+当前状态：Phase 0–4 收尾完成；全部 13 张内置地图实跑合计 120984 件道路全部成功、0 失败。
 
-## 目录结构
+## 功能
 
-- `CS2MCP.Bridge/`：游戏内 C# 模组（fork 自 CS2MCP，Apache-2.0），新增 CityMaker 功能
-- `mcp-server/`：CS2MCP 的 MCP 服务端（Node.js + TypeScript）
-- `ui/`：CityMaker 游戏内面板（React + TypeScript + webpack，基于官方 UI 模板）
-- `tests/`：CS2MCP 自带测试与回归脚本
-- `docs/research.md`：可行性调研、需求对齐、工具链说明
-- `scripts/build.ps1`：一键构建脚本（C# mod、UI、MCP 服务端）
+- **全图分级路网**：主路 500 m（Large Road）、次路 250 m（Medium Road）、支路 125 m
+  （Small Road）全覆盖。
+- **障碍自动下穿**：遇到高速公路、铁路、输电线、河流时，优先用隧道下穿；大水域、
+  陡坡、建筑区域自动避让。
+- **自动路口**：网格道路在路口自动连接；启用无限资金与全地图/全里程碑/全预制体解锁。
+- **安全留距**：坡道端点与隧道洞口距网格路口至少 44 m，障碍/河岸净距 8 m，地图边缘
+  留距 125 m，避免路肩重叠与物体重叠。
+- **自动暂停**：生成期间暂停模拟，结束后恢复原速度。
+- **CM 面板**：左上角 CM 按钮打开面板，显示阶段、进度、规划统计、受阻统计、隧道失败
+  摘要与失败原因；提供“开始生成 / 停止”与参数设置。
+- **参数配置**：规划参数保存在 `config.json`，面板与配置文件双向读写；`/plan/city`
+  的查询参数可临时覆盖。
+- **同城保护**：已经生成过道路的城市不会重复生成（账本存于 `ModsData/CityMaker`），
+  需要重来时请重开一张新地图；不提供 demolish/重新生成功能。
 
-## 构建与部署
+## 安装
 
-前置条件：.NET SDK 8+、Node.js 18+。本机 SDK 在 `D:\DevTools\dotnet-sdk`（不在
-PATH 上时由脚本自动探测）。
+### 从已构建版本安装
+
+将 `CityMaker` 模组文件夹（包含 `CityMaker.dll`、`CityMaker.mjs`、`CityMaker.css`
+等）复制到：
+
+```text
+%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Mods\CityMaker
+```
+
+然后正常启动 Cities: Skylines II（需要启用模组/Modding；不要加 `-disableModding`）。
+本机调试脚本 `scripts\launch-game.ps1` 也会自动部署到该目录。
+
+### 从源码构建
+
+前置条件：.NET SDK 8+、Node.js 18+（本机 SDK 位于 `D:\DevTools\dotnet-sdk`，PATH 中
+没有时由脚本自动探测），以及已安装的 Cities: Skylines II。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ```
 
-- C# 模组构建后自动部署到
-  `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Mods\CityMaker`
-- UI 构建输出到同一目录（需 `CSII_USERDATAPATH`，脚本会自动补默认值）
-- 只编译不部署：`-NoDeploy`；跳过 UI：`-SkipUi`；跳过 MCP 服务端：`-SkipMcp`
+- C# 模组（fork 自 CS2MCP）自动部署到 `Mods\CityMaker`
+- UI 构建输出到同一目录（基于官方 UI 模板，需要 `CSII_USERDATAPATH`，脚本自动补全）
+- 跳过 MCP 服务端：`-SkipMcp`；只编译不部署：`-NoDeploy`；跳过 UI：`-SkipUi`
 - 停用模组：把 `Mods\CityMaker` 重命名为 `.CityMaker`
+- 开发模式（只加载本地 Mod、调试显示设置备份恢复）见 `scripts\launch-game.ps1`
 
-## 启动游戏调试
+## 使用
+
+1. 进入任意城市或新开一张地图；模组会自动解锁全部地块/里程碑/预制体并开启无限资金。
+2. 点击左上角 **CM** 按钮打开面板，点击 **开始生成**。
+3. 生成过程会自动暂停模拟，完成（通常数秒到十余秒，视地图与机器而定）后自动恢复。
+4. 面板会显示：
+   - 阶段：规划中 / 批量提交中 / 原生回退中 / 已完成 等
+   - 进度、成功/失败件数、已建路段数
+   - 规划统计：地面件数、隧道件数、受阻统计、隧道方案失败与原因
+   - 失败原因列表（最多显示前 3 条）
+5. 同一城市生成过后再次点击“开始生成”会被拒绝；需要重来请新开地图。
+
+## 参数配置
+
+配置文件位置：
+
+```text
+%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\ModsData\CityMaker\config.json
+```
+
+- 首次进入城市时自动生成默认配置；也可以在面板“参数设置（保存后下次生成生效）”中修改并保存。
+- 面板保存会写回 `config.json`；直接编辑该文件后约 1 秒内面板会自动重新读取（规划时也会读取）。
+- `/plan/city` 的查询参数（如 `maxTerrainSlope=0.16`）会覆盖本次调用的配置值。
+- 参数会做范围校验；未知字段会被忽略。
+
+| 字段 | 默认值 | 说明 |
+| --- | ---: | --- |
+| `primary` | 500 | 主路间距（m），对应 Large Road |
+| `secondary` | 250 | 次路间距（m），对应 Medium Road |
+| `local` | 125 | 支路间距（m），对应 Small Road |
+| `maxTerrainSlope` | 0.15 | 最大地形坡度（道路 prefab 上限为 0.2） |
+| `junctionClearance` | 44 | 隧道坡道/洞口与网格路口的最小距离（m） |
+| `edgeMargin` | 125 | 地图边缘内缩留距（m） |
+| `obstacleClearance` | 8 | 道路与高速/铁路/输电线的额外净距（m） |
+| `riverBankClearance` | 8 | 道路与河岸/水岸的额外净距（m） |
+| `crossingSpacing` | 1000 | 同一障碍走廊内下穿点的期望间隔（m） |
+| `maxWaterWidth` | 180 | 可作为河流下穿的最大水域宽度（m） |
+| `waterDepth` | 0.5 | 判定水域的最小水深（m） |
+| `sampleStep` | 25 | 水上/地形采样步长（m） |
+| `buildingClearance` | 2 | 道路与建筑的额外净距（m） |
+| `avoidBuildings` | true | 是否避让建筑/设施 |
+| `allowSteepCorridor` | false | 是否允许隧道走廊跨度包含陡坡（开启会增加隧道机会，也会增加坡道冲突删边） |
+
+## 已知限制
+
+- 既有普通道路：为稳定全地图 0 失败，遇到地图自带普通道路（弯道/贴边）时采用
+  **整边避让**，暂不自动切分接入（`existingRoadJunctionTotal = 0`）。
+- 高速公路不建立互通立交；新路网仅在下方或上方穿越，不自动连入高速。
+- 大水域、陡坡、建筑/设施区域会被避让，可能留下缺口；默认不开启陡坡走廊隧道。
+- 坡道附近冲突的垂直道路会被删除，可能产生少量断头路。
+- 不支持自动跨线桥；隧道优先，桥梁不在自动生成范围内。
+- 生成结果基于当前城市地形/既有网络；读取旧存档或游戏版本升级后可能不同。
+- 已在全部 13 张内置地图上验证构建：合计 120984 件，0 失败、0 实际节点重叠；车辆
+  通行验证在 River Valley 用一条公交线完成（通过隧道与普通路口，无死锁），未做全地图
+  长时间交通仿真。
+- 模组基于 Cities: Skylines II 1.7.0f1 与环境接口；游戏更新后可能需要适配。
+
+## 目录结构
+
+- `CS2MCP.Bridge/`：游戏内 C# 模组（fork 自 CS2MCP，Apache-2.0），包含 CityMaker 功能
+- `mcp-server/`：CS2MCP 的 MCP 服务端（Node.js + TypeScript）
+- `ui/`：CityMaker 游戏内面板（React + TypeScript + webpack）
+- `tests/`：回归脚本与测试素材
+- `docs/research.md`：可行性调研、需求对齐、实现与实测记录
+- `docs/roadmap.md`：后续待办与优先级路线图
+- `scripts/build.ps1`：一键构建脚本
+- `scripts/launch-game.ps1`：开发启动与环境设置备份/恢复脚本
+
+## 调试
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\launch-game.ps1 -Wait
 ```
 
-直接启动 `Cities2.exe`（设置 `SteamAppId=949230`、`SteamGameId=949230`，默认
-`-disableModding -disableCodeModding-` 只加载本地 Mod），绕开 Steam 启动选项与
-Paradox Launcher。Steam 未运行时会自动 `-silent` 启动，并等到日志出现新的
-`System startup time` 与 `[Logged On` 才启动游戏。
-
-调试档（借鉴 `D:\GitHub\placemaker\tools\suite`）：启动前把 `Settings.coc`、
-`launcher-settings.json` 备份到 `.qwen/dev-run/settings-backup/`，本次运行改为
-1600x900 窗口、关边缘滚动、关 vsync、关云/景深/运动模糊/LOD 淡入等；`-Wait`
-退出时（或 `-RestoreOnly`）自动恢复用户原设置。有别的 Cities2.exe 或
-Paradox Launcher 在跑时直接拒绝，不碰用户会话。退出后日志留在
-`.qwen/dev-run/last-exit/`。
-
-参数：`-AllMods` 加载整套播放集；`-DevMode` 追加 `-developerMode`；
-`-KeepSettings` 不改用户显示/画质设置；`-RestoreOnly` 只恢复设置备份。
-
-## 文档
-
-- 设计、技术可行性与已确认需求：`docs/research.md`
-- 后续待办与优先级路线图：`docs/roadmap.md`
-- MCP 工具说明（继承自 CS2MCP）：`README-CS2MCP.md`
+脚本会设置 Steam 环境参数、等待 Steam 就绪、以 1600x900 窗口和调试显示配置启动游戏，
+并在退出后恢复用户原设置；参数见脚本头部（`-AllMods`、`-DevMode`、`-KeepSettings`、
+`-RestoreOnly`）。
 
 ## 许可与致谢
 
 - 本项目：MIT（见 `LICENSE`）
-- 继承自 CS2MCP（Apache-2.0，见 `LICENSE-CS2MCP`），详见 `NOTICE`
+- 继承自 CS2MCP（Apache-2.0，见 `LICENSE-CS2MCP`、`NOTICE`）
 - 隧道规划算法参考 CS2-NetworkTools（MIT，Copyright (c) 2025 Luca Rager）

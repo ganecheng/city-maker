@@ -1,0 +1,239 @@
+using System;
+using System.IO;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+
+namespace CS2MCP
+{
+    /// <summary>
+    /// Persistent planner defaults for CityMaker. Stored in
+    /// ModsData/CityMaker/config.json, read by /plan/city when a query
+    /// parameter is omitted, and read/written by the in-game CM panel.
+    /// </summary>
+    public sealed class CityMakerConfig
+    {
+        public int Primary = 500;
+        public int Secondary = 250;
+        public int Local = 125;
+        public float MaxTerrainSlope = 0.15f;
+        public float WaterDepth = 0.5f;
+        public float MaxWaterWidth = 180f;
+        public float CrossingSpacing = 1000f;
+        public float SampleStep = 25f;
+        public float BuildingClearance = 2f;
+        public bool AvoidBuildings = true;
+        public bool AllowSteepCorridor = false;
+        public float JunctionClearance = 44f;
+        public float EdgeMargin = 125f;
+        public float ObstacleClearance = 8f;
+        public float RiverBankClearance = 8f;
+
+        public static string ConfigPath
+        {
+            get
+            {
+                return Path.Combine(
+                    Application.persistentDataPath,
+                    "ModsData",
+                    "CityMaker",
+                    "config.json");
+            }
+        }
+
+        public CityMakerConfig Clone()
+        {
+            return new CityMakerConfig
+            {
+                Primary = Primary,
+                Secondary = Secondary,
+                Local = Local,
+                MaxTerrainSlope = MaxTerrainSlope,
+                WaterDepth = WaterDepth,
+                MaxWaterWidth = MaxWaterWidth,
+                CrossingSpacing = CrossingSpacing,
+                SampleStep = SampleStep,
+                BuildingClearance = BuildingClearance,
+                AvoidBuildings = AvoidBuildings,
+                AllowSteepCorridor = AllowSteepCorridor,
+                JunctionClearance = JunctionClearance,
+                EdgeMargin = EdgeMargin,
+                ObstacleClearance = ObstacleClearance,
+                RiverBankClearance = RiverBankClearance,
+            };
+        }
+
+        public void Sanitize()
+        {
+            Primary = Math.Max(0, Math.Min(5000, Primary));
+            Secondary = Math.Max(0, Math.Min(5000, Secondary));
+            Local = Math.Max(0, Math.Min(5000, Local));
+            if (Primary == 0 && Secondary == 0 && Local == 0)
+            {
+                Primary = 500;
+                Secondary = 250;
+                Local = 125;
+            }
+            MaxTerrainSlope = Clamp(MaxTerrainSlope, 0.02f, 0.5f, 0.15f);
+            WaterDepth = Math.Max(0.05f, Math.Min(50f, IsFinite(WaterDepth) ? WaterDepth : 0.5f));
+            MaxWaterWidth = Math.Max(20f, Math.Min(2000f, IsFinite(MaxWaterWidth) ? MaxWaterWidth : 180f));
+            CrossingSpacing = Clamp(CrossingSpacing, 100f, 5000f, 1000f);
+            SampleStep = Clamp(SampleStep, 5f, 100f, 25f);
+            BuildingClearance = Clamp(BuildingClearance, 0f, 20f, 2f);
+            JunctionClearance = Clamp(JunctionClearance, 0f, 100f, 44f);
+            EdgeMargin = Clamp(EdgeMargin, 0f, 1000f, 125f);
+            ObstacleClearance = Clamp(ObstacleClearance, 0f, 100f, 8f);
+            RiverBankClearance = Clamp(RiverBankClearance, 0f, 100f, 8f);
+        }
+
+        public JObject ToJObject()
+        {
+            return new JObject
+            {
+                ["version"] = 1,
+                ["primary"] = Primary,
+                ["secondary"] = Secondary,
+                ["local"] = Local,
+                ["maxTerrainSlope"] = Math.Round(MaxTerrainSlope, 4),
+                ["waterDepth"] = Math.Round(WaterDepth, 3),
+                ["maxWaterWidth"] = Math.Round(MaxWaterWidth, 2),
+                ["crossingSpacing"] = Math.Round(CrossingSpacing, 2),
+                ["sampleStep"] = Math.Round(SampleStep, 2),
+                ["buildingClearance"] = Math.Round(BuildingClearance, 2),
+                ["avoidBuildings"] = AvoidBuildings,
+                ["allowSteepCorridor"] = AllowSteepCorridor,
+                ["junctionClearance"] = Math.Round(JunctionClearance, 2),
+                ["edgeMargin"] = Math.Round(EdgeMargin, 2),
+                ["obstacleClearance"] = Math.Round(ObstacleClearance, 2),
+                ["riverBankClearance"] = Math.Round(RiverBankClearance, 2),
+            };
+        }
+
+        public void Apply(JObject source)
+        {
+            if (source == null)
+            {
+                return;
+            }
+            Primary = ReadInt(source, "primary", Primary);
+            Secondary = ReadInt(source, "secondary", Secondary);
+            Local = ReadInt(source, "local", Local);
+            MaxTerrainSlope = ReadFloat(source, "maxTerrainSlope", MaxTerrainSlope);
+            WaterDepth = ReadFloat(source, "waterDepth", WaterDepth);
+            MaxWaterWidth = ReadFloat(source, "maxWaterWidth", MaxWaterWidth);
+            CrossingSpacing = ReadFloat(source, "crossingSpacing", CrossingSpacing);
+            SampleStep = ReadFloat(source, "sampleStep", SampleStep);
+            BuildingClearance = ReadFloat(source, "buildingClearance", BuildingClearance);
+            AvoidBuildings = ReadBool(source, "avoidBuildings", AvoidBuildings);
+            AllowSteepCorridor = ReadBool(source, "allowSteepCorridor", AllowSteepCorridor);
+            JunctionClearance = ReadFloat(source, "junctionClearance", JunctionClearance);
+            EdgeMargin = ReadFloat(source, "edgeMargin", EdgeMargin);
+            ObstacleClearance = ReadFloat(source, "obstacleClearance", ObstacleClearance);
+            RiverBankClearance = ReadFloat(source, "riverBankClearance", RiverBankClearance);
+            Sanitize();
+        }
+
+        public static CityMakerConfig Load()
+        {
+            CityMakerConfig config = new CityMakerConfig();
+            try
+            {
+                string path = ConfigPath;
+                if (!File.Exists(path))
+                {
+                    config.Save();
+                    return config;
+                }
+                JObject parsed = JObject.Parse(File.ReadAllText(path));
+                config.Apply(parsed);
+            }
+            catch (Exception e)
+            {
+                Mod.Log.Warn($"CityMaker config load failed: {e.GetType().Name}: {e.Message}");
+            }
+            return config;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                string path = ConfigPath;
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                File.WriteAllText(path, ToJObject().ToString(Newtonsoft.Json.Formatting.Indented));
+            }
+            catch (Exception e)
+            {
+                Mod.Log.Warn($"CityMaker config save failed: {e.GetType().Name}: {e.Message}");
+            }
+        }
+
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        private static float Clamp(float value, float min, float max, float fallback)
+        {
+            if (!IsFinite(value))
+            {
+                return fallback;
+            }
+            return Math.Max(min, Math.Min(max, value));
+        }
+
+        private static int ReadInt(JObject source, string key, int fallback)
+        {
+            JToken token = source[key];
+            if (token == null || token.Type == JTokenType.Null)
+            {
+                return fallback;
+            }
+            try
+            {
+                return token.Value<int>();
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private static float ReadFloat(JObject source, string key, float fallback)
+        {
+            JToken token = source[key];
+            if (token == null || token.Type == JTokenType.Null)
+            {
+                return fallback;
+            }
+            try
+            {
+                return token.Value<float>();
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private static bool ReadBool(JObject source, string key, bool fallback)
+        {
+            JToken token = source[key];
+            if (token == null || token.Type == JTokenType.Null)
+            {
+                return fallback;
+            }
+            try
+            {
+                return token.Value<bool>();
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+    }
+}

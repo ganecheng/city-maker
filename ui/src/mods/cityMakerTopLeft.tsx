@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { bindValue, trigger, useValue } from "cs2/api";
 import styles from "./cityMakerTopLeft.module.scss";
 
@@ -15,6 +15,95 @@ const PANEL_STATE = bindValue<string>(
     ledger: 0,
   }),
 );
+
+const CONFIG_STATE = bindValue<string>("CityMaker", "configState", "{}");
+
+interface PlanConfig {
+  primary: number;
+  secondary: number;
+  local: number;
+  maxTerrainSlope: number;
+  waterDepth: number;
+  maxWaterWidth: number;
+  crossingSpacing: number;
+  sampleStep: number;
+  buildingClearance: number;
+  avoidBuildings: boolean;
+  allowSteepCorridor: boolean;
+  junctionClearance: number;
+  edgeMargin: number;
+  obstacleClearance: number;
+  riverBankClearance: number;
+}
+
+const DEFAULT_CONFIG: PlanConfig = {
+  primary: 500,
+  secondary: 250,
+  local: 125,
+  maxTerrainSlope: 0.15,
+  waterDepth: 0.5,
+  maxWaterWidth: 180,
+  crossingSpacing: 1000,
+  sampleStep: 25,
+  buildingClearance: 2,
+  avoidBuildings: true,
+  allowSteepCorridor: false,
+  junctionClearance: 44,
+  edgeMargin: 125,
+  obstacleClearance: 8,
+  riverBankClearance: 8,
+};
+
+type NumericConfigKey = Exclude<keyof PlanConfig, "avoidBuildings" | "allowSteepCorridor">;
+
+const NUMERIC_CONFIG_FIELDS: { key: NumericConfigKey; label: string; step?: string }[] = [
+  { key: "primary", label: "主路间距 (m)" },
+  { key: "secondary", label: "次路间距 (m)" },
+  { key: "local", label: "支路间距 (m)" },
+  { key: "maxTerrainSlope", label: "最大坡度", step: "0.01" },
+  { key: "junctionClearance", label: "路口留距 (m)" },
+  { key: "edgeMargin", label: "地图边缘留距 (m)" },
+  { key: "obstacleClearance", label: "障碍净距 (m)" },
+  { key: "riverBankClearance", label: "河岸净距 (m)" },
+  { key: "crossingSpacing", label: "下穿点间隔 (m)" },
+  { key: "sampleStep", label: "采样步长 (m)" },
+  { key: "waterDepth", label: "水域深度阈值 (m)", step: "0.1" },
+  { key: "maxWaterWidth", label: "最大河流宽 (m)" },
+  { key: "buildingClearance", label: "建筑净距 (m)" },
+];
+
+function parseConfig(raw: string): PlanConfig {
+  try {
+    const parsed = JSON.parse(raw);
+    const num = (key: NumericConfigKey): number => {
+      const value = Number(parsed[key]);
+      return Number.isFinite(value) && parsed[key] !== undefined && parsed[key] !== null
+        ? value
+        : DEFAULT_CONFIG[key];
+    };
+    const bool = (key: "avoidBuildings" | "allowSteepCorridor"): boolean =>
+      typeof parsed[key] === "boolean" ? parsed[key] : DEFAULT_CONFIG[key];
+    return {
+      primary: num("primary"),
+      secondary: num("secondary"),
+      local: num("local"),
+      maxTerrainSlope: num("maxTerrainSlope"),
+      waterDepth: num("waterDepth"),
+      maxWaterWidth: num("maxWaterWidth"),
+      crossingSpacing: num("crossingSpacing"),
+      sampleStep: num("sampleStep"),
+      buildingClearance: num("buildingClearance"),
+      avoidBuildings: bool("avoidBuildings"),
+      allowSteepCorridor: bool("allowSteepCorridor"),
+      junctionClearance: num("junctionClearance"),
+      edgeMargin: num("edgeMargin"),
+      obstacleClearance: num("obstacleClearance"),
+      riverBankClearance: num("riverBankClearance"),
+    };
+  } catch {
+    return { ...DEFAULT_CONFIG };
+  }
+}
 
 interface FailureItem {
   prefab: string;
@@ -113,6 +202,23 @@ const EMPTY_STATE: PanelState = {
 export const CityMakerTopLeft = () => {
   const [open, setOpen] = useState(false);
   const raw = useValue(PANEL_STATE);
+  const rawConfig = useValue(CONFIG_STATE);
+  const serverConfig = useMemo(() => parseConfig(rawConfig), [rawConfig]);
+  const [draftConfig, setDraftConfig] = useState<PlanConfig>(serverConfig);
+
+  useEffect(() => {
+    setDraftConfig(serverConfig);
+  }, [serverConfig]);
+
+  const updateConfig = (key: NumericConfigKey, value: number) => {
+    setDraftConfig(prev => ({ ...prev, [key]: value }));
+  };
+  const updateConfigBool = (key: "avoidBuildings" | "allowSteepCorridor", value: boolean) => {
+    setDraftConfig(prev => ({ ...prev, [key]: value }));
+  };
+  const saveConfig = () => {
+    trigger("CityMaker", "setConfig", JSON.stringify(draftConfig));
+  };
 
   const state = useMemo<PanelState>(() => {
     try {
@@ -259,6 +365,53 @@ export const CityMakerTopLeft = () => {
             全图分级路网（主 500 m / 次 250 m / 支 125 m）+ 自动隧道；生成时自动暂停游戏，期间可停止。
             已生成过后不再重复生成；如需重来请重开一张新地图。
           </div>
+          <details className={styles.configDetails}>
+            <summary>参数设置（保存后下次生成生效）</summary>
+            <div className={styles.configGrid}>
+              {NUMERIC_CONFIG_FIELDS.map(field => (
+                <label key={field.key} className={styles.configField}>
+                  <span>{field.label}</span>
+                  <input
+                    className={styles.configInput}
+                    type="number"
+                    step={field.step ?? "1"}
+                    value={draftConfig[field.key]}
+                    onChange={event => updateConfig(field.key, Number(event.target.value))}
+                  />
+                </label>
+              ))}
+            </div>
+            <label className={styles.configCheck}>
+              <input
+                type="checkbox"
+                checked={draftConfig.allowSteepCorridor}
+                onChange={event => updateConfigBool("allowSteepCorridor", event.target.checked)}
+              />
+              允许隧道走廊跨陡坡（allowSteepCorridor）
+            </label>
+            <label className={styles.configCheck}>
+              <input
+                type="checkbox"
+                checked={draftConfig.avoidBuildings}
+                onChange={event => updateConfigBool("avoidBuildings", event.target.checked)}
+              />
+              避开建筑与设施（avoidBuildings）
+            </label>
+            <div className={styles.configActions}>
+              <button className={styles.configButton} onClick={saveConfig}>
+                保存参数
+              </button>
+              <button
+                className={styles.configButton}
+                onClick={() => setDraftConfig({ ...DEFAULT_CONFIG })}
+              >
+                恢复默认值
+              </button>
+            </div>
+            <div className={styles.configHint}>
+              保存在 ModsData/CityMaker/config.json；外部修改会自动读入。
+            </div>
+          </details>
         </div>
       )}
     </>
