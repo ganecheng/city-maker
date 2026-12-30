@@ -45,6 +45,12 @@ namespace CS2MCP
             public float Z;
         }
 
+        private sealed class TunnelProfilePoint
+        {
+            public float Station;
+            public float Y;
+        }
+
         private sealed class TunnelZone
         {
             public float RampStart;
@@ -52,6 +58,9 @@ namespace CS2MCP
             public float TunnelEnd;
             public float RampEnd;
             public float TunnelY;
+            public float TunnelYStart;
+            public float TunnelYEnd;
+            public List<TunnelProfilePoint> Profile;
             public float MinGround;
             public int ObstacleCount;
         }
@@ -323,6 +332,9 @@ namespace CS2MCP
                     tunnelEnd = Round3(zone.TunnelEnd),
                     rampEnd = Round3(zone.RampEnd),
                     tunnelY = Round3(zone.TunnelY),
+                    tunnelYStart = Round3(zone.TunnelYStart),
+                    tunnelYEnd = Round3(zone.TunnelYEnd),
+                    profilePoints = zone.Profile != null ? zone.Profile.Count : 0,
                     minGround = Round3(zone.MinGround),
                     obstacles = zone.ObstacleCount,
                 });
@@ -433,7 +445,7 @@ namespace CS2MCP
                 : math.max(20f, width * 1.5f + 10f);
             float grade = options != null && !float.IsNaN(options.MaxGrade)
                 ? math.clamp(options.MaxGrade, 0.02f, 0.25f)
-                : (prefabMaxSlope > 0.02f ? math.min(prefabMaxSlope, 0.10f) : 0.08f);
+                : (prefabMaxSlope > 0.02f ? math.min(prefabMaxSlope, 0.19f) : 0.08f);
             float waterThreshold = options != null && !float.IsNaN(options.WaterDepth)
                 ? math.max(0.05f, options.WaterDepth)
                 : 0.5f;
@@ -591,7 +603,7 @@ namespace CS2MCP
             for (int attempt = 0; attempt <= intervals.Count + 1; attempt++)
             {
                 zones = ComputeZones(intervals, heights, step, routeLength, requiredDepth, portalMargin, grade,
-                    junctionClearance, junctionSpacing, out planError);
+                    junctionClearance, junctionSpacing, width, out planError);
                 if (zones == null)
                 {
                     break;
@@ -629,9 +641,16 @@ namespace CS2MCP
                 AddPlanSurfaceSegments(plan.Segments, a, dir, cursor, zone.RampStart);
                 float groundAtStart = GroundAt(heights, step, routeLength, zone.TunnelStart);
                 float groundAtEnd = GroundAt(heights, step, routeLength, zone.TunnelEnd);
-                AddPlanSegment(plan.Segments, "rampDown", a, dir, zone.RampStart, zone.TunnelStart, 0f, zone.TunnelY - groundAtStart);
-                AddPlanSegment(plan.Segments, "tunnel", a, dir, zone.TunnelStart, zone.TunnelEnd, zone.TunnelY - groundAtStart, zone.TunnelY - groundAtEnd);
-                AddPlanSegment(plan.Segments, "rampUp", a, dir, zone.TunnelEnd, zone.RampEnd, zone.TunnelY - groundAtEnd, 0f);
+                AddPlanSegment(plan.Segments, "rampDown", a, dir, zone.RampStart, zone.TunnelStart, 0f, zone.TunnelYStart - groundAtStart);
+                for (int p = 0; p + 1 < zone.Profile.Count; p++)
+                {
+                    TunnelProfilePoint p0 = zone.Profile[p];
+                    TunnelProfilePoint p1 = zone.Profile[p + 1];
+                    float g0 = GroundAt(heights, step, routeLength, p0.Station);
+                    float g1 = GroundAt(heights, step, routeLength, p1.Station);
+                    AddPlanSegment(plan.Segments, "tunnel", a, dir, p0.Station, p1.Station, p0.Y - g0, p1.Y - g1);
+                }
+                AddPlanSegment(plan.Segments, "rampUp", a, dir, zone.TunnelEnd, zone.RampEnd, zone.TunnelYEnd - groundAtEnd, 0f);
                 cursor = zone.RampEnd;
             }
             AddPlanSurfaceSegments(plan.Segments, a, dir, cursor, routeLength);
@@ -723,6 +742,119 @@ namespace CS2MCP
             });
         }
 
+        // Shallowest tunnel profile that keeps `requiredDepth` cover across the
+        // tunnel zone while respecting |slope| <= grade. Simplified into a few
+        // straight chords that stay below the cover ceiling.
+        private static List<TunnelProfilePoint> ComputeTunnelProfile(
+            float[] heights,
+            float step,
+            float routeLength,
+            float tunnelStart,
+            float tunnelEnd,
+            float requiredDepth,
+            float grade,
+            float junctionSpacing,
+            float junctionClearance,
+            float minVertexGap)
+        {
+            var stations = new List<float> { tunnelStart };
+            for (int i = 0; i < heights.Length; i++)
+            {
+                float s = i * step;
+                if (s > tunnelStart + 0.05f && s < tunnelEnd - 0.05f)
+                {
+                    stations.Add(s);
+                }
+            }
+            stations.Add(tunnelEnd);
+            int count = stations.Count;
+            var ceiling = new float[count];
+            var y = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                ceiling[i] = GroundAt(heights, step, routeLength, stations[i]) - requiredDepth;
+                y[i] = ceiling[i];
+            }
+            for (int i = 1; i < count; i++)
+            {
+                y[i] = math.min(y[i], y[i - 1] + grade * (stations[i] - stations[i - 1]));
+            }
+            for (int i = count - 2; i >= 0; i--)
+            {
+                y[i] = math.min(y[i], y[i + 1] + grade * (stations[i + 1] - stations[i]));
+            }
+            var profile = new List<TunnelProfilePoint>
+            {
+                new TunnelProfilePoint { Station = stations[0], Y = y[0] },
+            };
+            int a = 0;
+            float yA = y[0];
+            int last = count - 1;
+            while (a < last)
+            {
+                int cleanB = -1;
+                float cleanY = 0f;
+                int nearB = -1;
+                float nearY = 0f;
+                for (int b = a + 1; b <= last; b++)
+                {
+                    if (b != last
+                        && (!AwayFromJunction(stations[b], junctionSpacing, junctionClearance)
+                            || stations[last] - stations[b] < minVertexGap))
+                    {
+                        continue;
+                    }
+                    float span = stations[b] - stations[a];
+                    if (b != last && span < minVertexGap)
+                    {
+                        continue;
+                    }
+                    if (span < 0.01f)
+                    {
+                        continue;
+                    }
+                    float bound = math.min(yA + grade * span, ceiling[b] + 0.5f);
+                    for (int k = a + 1; k < b; k++)
+                    {
+                        float t = (stations[k] - stations[a]) / span;
+                        bound = math.min(bound, yA + (ceiling[k] + 0.5f - yA) / t);
+                    }
+                    float target = math.min(y[b], bound);
+                    if (target >= y[b] - 0.5f)
+                    {
+                        cleanB = b;
+                        cleanY = target;
+                    }
+                    else if (nearB < 0)
+                    {
+                        nearB = b;
+                        nearY = target;
+                    }
+                }
+                int pick;
+                float pickY;
+                if (cleanB >= 0)
+                {
+                    pick = cleanB;
+                    pickY = cleanY;
+                }
+                else if (nearB >= 0)
+                {
+                    pick = nearB;
+                    pickY = nearY;
+                }
+                else
+                {
+                    pick = last;
+                    pickY = math.min(y[last], yA - grade * (stations[last] - stations[a]));
+                }
+                profile.Add(new TunnelProfilePoint { Station = stations[pick], Y = pickY });
+                a = pick;
+                yA = pickY;
+            }
+            return profile;
+        }
+
         private static List<TunnelZone> ComputeZones(
             List<ObstacleHit> intervals,
             float[] heights,
@@ -733,6 +865,7 @@ namespace CS2MCP
             float grade,
             float junctionClearance,
             float junctionSpacing,
+            float roadWidth,
             out string error)
         {
             error = null;
@@ -804,7 +937,16 @@ namespace CS2MCP
                 }
                 minGround = math.min(minGround, GroundAt(heights, step, routeLength, tunnelStart));
                 minGround = math.min(minGround, GroundAt(heights, step, routeLength, tunnelEnd));
-                float tunnelY = minGround - requiredDepth;
+                List<TunnelProfilePoint> profile = ComputeTunnelProfile(
+                    heights, step, routeLength, tunnelStart, tunnelEnd, requiredDepth, grade,
+                    junctionSpacing, junctionClearance, math.max(20f, roadWidth));
+                float tunnelYStart = profile[0].Y;
+                float tunnelYEnd = profile[profile.Count - 1].Y;
+                float tunnelY = tunnelYStart;
+                foreach (TunnelProfilePoint point in profile)
+                {
+                    tunnelY = math.min(tunnelY, point.Y);
+                }
 
                 float rampStart = float.NaN;
                 for (float s = tunnelStart - 2f; s >= 0f; s -= 2f)
@@ -815,7 +957,7 @@ namespace CS2MCP
                         continue;
                     }
                     float ground = GroundAt(heights, step, routeLength, s);
-                    if (math.abs(tunnelY - ground) <= grade * distance)
+                    if (math.abs(tunnelYStart - ground) <= grade * distance)
                     {
                         rampStart = s;
                         break;
@@ -836,7 +978,7 @@ namespace CS2MCP
                         continue;
                     }
                     float ground = GroundAt(heights, step, routeLength, s);
-                    if (math.abs(tunnelY - ground) <= grade * distance)
+                    if (math.abs(tunnelYEnd - ground) <= grade * distance)
                     {
                         rampEnd = s;
                         break;
@@ -856,7 +998,7 @@ namespace CS2MCP
                 for (float s = rampStart + 2f; s < tunnelStart - 1.99f; s += 2f)
                 {
                     float t = (s - rampStart) / (tunnelStart - rampStart);
-                    float lineY = math.lerp(groundAtRampStart, tunnelY, t);
+                    float lineY = math.lerp(groundAtRampStart, tunnelYStart, t);
                     if (lineY > GroundAt(heights, step, routeLength, s) + 0.25f)
                     {
                         error = $"rampDown at station {Round3(interval.Station)} m would emerge above terrain";
@@ -867,7 +1009,7 @@ namespace CS2MCP
                 for (float s = rampEnd - 2f; s > tunnelEnd + 1.99f; s -= 2f)
                 {
                     float t = (rampEnd - s) / (rampEnd - tunnelEnd);
-                    float lineY = math.lerp(groundAtRampEnd, tunnelY, t);
+                    float lineY = math.lerp(groundAtRampEnd, tunnelYEnd, t);
                     if (lineY > GroundAt(heights, step, routeLength, s) + 0.25f)
                     {
                         error = $"rampUp at station {Round3(interval.Station)} m would emerge above terrain";
@@ -882,6 +1024,9 @@ namespace CS2MCP
                     TunnelEnd = tunnelEnd,
                     RampEnd = rampEnd,
                     TunnelY = tunnelY,
+                    TunnelYStart = tunnelYStart,
+                    TunnelYEnd = tunnelYEnd,
+                    Profile = profile,
                     MinGround = minGround,
                     ObstacleCount = 1,
                 });

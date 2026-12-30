@@ -99,9 +99,12 @@ namespace CS2MCP
 
         private static long BatchCellKey(float x, float z)
         {
-            int ix = (int)math.floor(x / BatchCellSize) + 4096;
-            int iz = (int)math.floor(z / BatchCellSize) + 4096;
-            return ((long)ix << 32) | ((long)iz & 0xffffffffL);
+            return BatchCellKeyOf((int)math.floor(x / BatchCellSize), (int)math.floor(z / BatchCellSize));
+        }
+
+        private static long BatchCellKeyOf(int ix, int iz)
+        {
+            return ((long)(ix + 4096) << 32) | (uint)(iz + 4096);
         }
 
         private static float DistanceToPieceXZ(float2 point, GridPiece piece)
@@ -356,26 +359,43 @@ namespace CS2MCP
                     float2 p0 = curve.a.xz;
                     float2 p1 = MathUtils.Position(curve, 0.5f).xz;
                     float2 p2 = curve.d.xz;
-                    if (!cellMap.TryGetValue(BatchCellKey(p1.x, p1.y), out List<int> candidates))
-                    {
-                        continue;
-                    }
+                    // Game-created midpoints can drift across a 32 m cell boundary
+                    // (e.g. x = -4000), so fall back to the neighbouring cells.
+                    int p1x = (int)math.floor(p1.x / BatchCellSize);
+                    int p1z = (int)math.floor(p1.y / BatchCellSize);
                     int matched = -1;
-                    foreach (int index in candidates)
+                    for (int ring = 0; ring <= 1 && matched < 0; ring++)
                     {
-                        GridPiece piece = m_BatchPieces[index];
-                        if (!string.Equals(piece.Prefab, prefabName, StringComparison.Ordinal))
+                        for (int dz = -ring; dz <= ring && matched < 0; dz++)
                         {
-                            continue;
+                            for (int dx = -ring; dx <= ring && matched < 0; dx++)
+                            {
+                                if (ring == 1 && dx == 0 && dz == 0)
+                                {
+                                    continue;
+                                }
+                                if (!cellMap.TryGetValue(BatchCellKeyOf(p1x + dx, p1z + dz), out List<int> candidates))
+                                {
+                                    continue;
+                                }
+                                foreach (int index in candidates)
+                                {
+                                    GridPiece piece = m_BatchPieces[index];
+                                    if (!string.Equals(piece.Prefab, prefabName, StringComparison.Ordinal))
+                                    {
+                                        continue;
+                                    }
+                                    if (DistanceToPieceXZ(p0, piece) > BatchMatchTolerance
+                                        || DistanceToPieceXZ(p1, piece) > BatchMatchTolerance
+                                        || DistanceToPieceXZ(p2, piece) > BatchMatchTolerance)
+                                    {
+                                        continue;
+                                    }
+                                    matched = index;
+                                    break;
+                                }
+                            }
                         }
-                        if (DistanceToPieceXZ(p0, piece) > BatchMatchTolerance
-                            || DistanceToPieceXZ(p1, piece) > BatchMatchTolerance
-                            || DistanceToPieceXZ(p2, piece) > BatchMatchTolerance)
-                        {
-                            continue;
-                        }
-                        matched = index;
-                        break;
                     }
                     if (matched < 0)
                     {

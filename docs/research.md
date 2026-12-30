@@ -1106,3 +1106,76 @@ C#）：
     Lakeland / Barrier Island 各 1 对（`allowSteepCorridor=true` 新增隧道走廊的坡道邻近节点）
     与 Corral Riches 31.99 vs 32 m 的 0.01 m 取整项，其余 9 张地图 0 对。
   - 测试 ledger 已全部清理，游戏与 Steam 已关闭、设置已还原。
+
+## 36. 隧道走廊跨度压缩：坡道坡度 0.15 与左右非对称扩展（2026-12-30）
+
+- 目标：在确保隧道能正确建立（全图构建 0 失败）的前提下，尽可能缩短隧道两侧路口之间的
+  总走廊长度，减少占地并让更多候选穿越点可行。
+- 实现：
+  - `RequestHandlers.Tunnel.cs`：默认坡道最大坡度 `maxGrade` 从 `0.10` 提到 **0.15**
+    （仍低于道路 prefab 上限 0.20）；`tunnelY` 埋深与洞口留距不变；
+    `mergeGap = max(60, 2×名义坡道+40)` 随 nominalRamp 自动从约 320 m 降到约 226 m。
+  - `RequestHandlers.CityPlan.cs`：走廊扩展从固定对称 `extra=1..12`（左右同扩）改为
+    **按错误方向逐步扩展**：`leftExtra` / `rightExtra` 初始各 1；`ComputeTunnelPlan` 返回
+    “before the obstacle / rampDown”时只增左扩展，“after the obstacle / rampUp”时只增右扩展，
+    其他错误两侧各 +1；直到方案成功或触达地图边界/路线长度 3200 m 上限（不再人为限于每侧 12 格）。
+    这样不会为了某一侧的空间把另一侧也扩 125 m，并允许单侧超过旧 12 格上限的候选成功。
+- River Valley 实测对比（默认配置）：
+  | 指标 | 修改前（对称/0.10） | 修改后（非对称/0.15） |
+  | --- | ---: | ---: |
+  | 隧道方案数 | 32 | **38**（rail11/river12/highway8/powerline7） |
+  | 隧道失败数 | 13 | **6**（bigWater3/spanRange1/tunnelPlan2） |
+  | 两侧路口总长 min/avg/max | 875 / 1398 / 3125 m | **500 / 908 / 2000 m** |
+  | 地面段平均长度 | 441 m | **152 m** |
+  | 坡道总长平均（rampDown+rampUp） | 756 m | **512 m** |
+  | 隧道段平均长度 | 202 m | 244 m |
+  - 全图实跑 `ShortTest1`：**10003 件成功 / 失败 0**，账本 10054；隧道构件 314 件。
+- 13 张内置地图回归（AllMapI）：
+  - **13/13 地图构建失败 0**（全部件成功）；
+  - 节点间距告警：Fjords 2 对、Tampere 1 对、Barrier Island 2 对，其余 9 张（含 River Valley、
+    Corral Riches）0 对；这些为本次更大坡度/更短走廊新启用的隧道在游戏自动切分/吸附后
+    出现的近邻节点，无构建失败。
+- 收尾：测试 ledger 已清理，游戏与 Steam 已关闭、设置已还原。
+
+## 37. 隧道走廊再压缩：地形纵坡剖面、坡道坡度 0.19 与批处理匹配修复（2026-12-30）
+
+- 目标：在确保隧道正确建立的前提下继续缩短隧道走廊总长，并在全部内置地图验证。
+- 实现：
+  - `RequestHandlers.Tunnel.cs`：
+    - 默认坡道最大坡度 0.15 → **0.19**（仍低于道路 prefab 上限 0.20，留 0.01 安全余量）。
+    - 新增 `ComputeTunnelProfile`：隧道段不再固定水平在“区间最低地形 − 14 m”，而以
+      `ground − requiredDepth`（14 m）为上限做前后向 `|slope| ≤ grade` 的 Lipschitz 下包络，
+      得到最浅可行纵断面，再贪心简化为少量直线段。折点只放在 `AwayFromJunction`
+      （距网格路口 ≥ 44 m，间距 125 m）的采样点上；相邻折点间距 ≥ 路宽
+      （Large 32 / Medium 24 / Small 16，最少 20 m）；折线相对上限容差 0.5 m
+      （覆土仍 ≥ 13.5 m，高于游戏约 12 m 的隧道判定线）。隧道随地形起伏可下坡/上坡，
+      深谷与河床段洞口埋深明显降低。
+    - `ComputeZones` 新增 `roadWidth` 参数（由 `ComputeTunnelPlan` 传入）供折点间距使用；
+      `PlanTunnel` 的 zone 输出增加 `tunnelYStart` / `tunnelYEnd` / `profilePoints`。
+  - `CityMakerBatch.cs`：批处理匹配修复。游戏生成的边中点可能漂移（例如 x = -4000 恰是
+    32 m 网格边界，`floor` 后落到相邻格），只查单格候选表会漏配并误报“批处理未应用”，
+    随后回退原生管线报 OverlapExisting/SteepSlope。改为先查本格、未命中再按环序查 8 个
+    邻格，所有候选统一按 prefab + 端点/中点 3.5 m 距离校验。
+  - `RequestHandlers.Roads.cs`：`ConnectRoad` 仅对自由端（`Entity == Null`）把 `Elevation`
+    叠加到贝塞尔控制点 `b/c`；吸附到已有节点的端点直接使用节点绝对高度，修复隧道坡道
+    回退连接被二次叠加相对高程弯成超限坡（SteepSlope）的问题。
+- River Valley 实测对比（默认配置）：
+  | 指标 | 第 36 节（0.15/水平隧道） | 本节（0.19/地形纵坡） |
+  | --- | ---: | ---: |
+  | 隧道方案数 | 38 | **39** |
+  | 隧道失败数 | 6 | **4**（bigWater 2 / tunnelPlan 2） |
+  | 两侧路口总长 min/avg/max | 500 / 908 / 2000 m | **500 / 750 / 2375 m** |
+  | 走廊总长（方案合计） | 34500 m | **29250 m（-15.2%）** |
+  | 地面段平均长度 | 152 m | 157.6 m |
+  | 坡道总长平均（rampDown+rampUp） | 512 m | **360.2 m**（177.8 + 182.4） |
+  | 隧道段平均长度 | 244 m | 232.2 m |
+  | 方案格数分布（×125 m） | — | 4:7 / 5:19 / 6:6 / 7:2 / 8:1 / 9:1 / 10:1 / 15:1 / 19:1 |
+  - 全图实跑 `ShortTest8`：**10066 件成功 / 失败 0**，账本 10104，近邻节点告警 0。
+- 13 张内置地图回归（AllMapJ）：
+  - **13/13 地图构建失败 0**，合计 104139 件全部建成（账本 104598 条）。
+  - 2D 节点近邻告警共 3 对：Fjords 1（32.0 vs 32.0 m，恰等路宽的隧道分段节点）、
+    Tampere 1（13 vs 24 m，地下 Small Road 隧道节点靠近地表路口）、Barrier Island 1
+    （13.8 vs 28 m，地下 Medium Road 隧道节点靠近地表路口）；其余 10 张地图 0 对。
+    均为地下隧道节点与地表网格节点的二维近邻（非真实几何重叠），无构建失败；
+    上轮同类告警为 5 对（Fjords 2 / Tampere 1 / Barrier Island 2）。
+- 收尾：测试 ledger 已清理，游戏与 Steam 已关闭、设置已还原。

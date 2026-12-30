@@ -830,12 +830,17 @@ namespace CS2MCP
                     int lineCount = horizontal ? xLines.Count : zLines.Count;
                     int lastStart = -1;
                     int lastEnd = -1;
-                    for (int extra = 1; extra <= 12 && !planned; extra++)
+                    int leftExtra = 1;
+                    int rightExtra = 1;
+                    for (int iteration = 0; iteration < lineCount * 2 && !planned; iteration++)
                     {
-                    int startIndex = math.max(0, edgeStartIndex - extra);
-                    int endIndex = math.min(lineCount - 1, edgeStartIndex + 1 + extra);
+                    int startIndex = math.max(0, edgeStartIndex - leftExtra);
+                    int endIndex = math.min(lineCount - 1, edgeStartIndex + 1 + rightExtra);
                     if (startIndex == lastStart && endIndex == lastEnd)
                     {
+                        lastReason = lastReason ?? "span reached map boundary";
+                        lastBlockers = lastBlockers ?? new List<string> { "spanRange" };
+                        lastBlockingEdges = lastBlockingEdges ?? new List<object>();
                         break;
                     }
                     lastStart = startIndex;
@@ -939,9 +944,27 @@ namespace CS2MCP
                     }
                     if (!tp.Ok || tp.Zones.Count == 0)
                     {
-                        lastReason = tp.Error ?? "no tunnel zone";
+                        string planError = tp.Error ?? "no tunnel zone";
+                        lastReason = planError;
                         lastBlockers = new List<string> { "tunnelPlan" };
                         lastBlockingEdges = new List<object>();
+                        bool needLeft = planError.IndexOf("before the obstacle", StringComparison.OrdinalIgnoreCase) >= 0
+                            || planError.IndexOf("rampDown", StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool needRight = planError.IndexOf("after the obstacle", StringComparison.OrdinalIgnoreCase) >= 0
+                            || planError.IndexOf("rampUp", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (needLeft && !needRight)
+                        {
+                            leftExtra++;
+                        }
+                        else if (needRight && !needLeft)
+                        {
+                            rightExtra++;
+                        }
+                        else
+                        {
+                            leftExtra++;
+                            rightExtra++;
+                        }
                         continue;
                     }
                     bool planHitsObstacle = false;

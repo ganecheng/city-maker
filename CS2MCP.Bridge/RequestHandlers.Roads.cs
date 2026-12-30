@@ -92,8 +92,12 @@ namespace CS2MCP
             // interpolated end elevations (as cs2_build_road does for bridges).
             Curve raw = new Curve { m_Bezier = bezier, m_Length = MathUtils.Length(bezier) };
             bezier = NetUtils.AdjustPosition(raw, start.Entity != Entity.Null, false, end.Entity != Entity.Null, ref heightData).m_Bezier;
-            bezier.b.y += math.lerp(start.Elevation, end.Elevation, 1f / 3f);
-            bezier.c.y += math.lerp(start.Elevation, end.Elevation, 2f / 3f);
+            // Snapped ends already carry their absolute height in Position; only free ends
+            // have a terrain-relative elevation offset that must lift the control points.
+            float liftStart = start.Entity == Entity.Null ? start.Elevation : 0f;
+            float liftEnd = end.Entity == Entity.Null ? end.Elevation : 0f;
+            bezier.b.y += math.lerp(liftStart, liftEnd, 1f / 3f);
+            bezier.c.y += math.lerp(liftStart, liftEnd, 2f / 3f);
             bezier.a = start.Position;
             bezier.d = end.Position;
 
