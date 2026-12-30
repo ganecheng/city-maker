@@ -50,8 +50,8 @@ const DEFAULT_CONFIG: PlanConfig = {
   allowSteepCorridor: true,
   junctionClearance: 44,
   edgeMargin: 600,
-  obstacleClearance: 20,
-  riverBankClearance: 12,
+  obstacleClearance: 8,
+  riverBankClearance: 8,
 };
 
 type NumericConfigKey = Exclude<keyof PlanConfig, "avoidBuildings" | "allowSteepCorridor">;

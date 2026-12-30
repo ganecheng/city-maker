@@ -45,6 +45,10 @@ namespace CS2MCP
             return Query.TryGetValue(key, out string raw) && bool.TryParse(raw, out value);
         }
 
+        public bool IsCompleted => m_Completion.Task.IsCompleted;
+
+        public BridgeResponse Result => m_Completion.Task.IsCompleted ? m_Completion.Task.Result : null;
+
         public void Complete(BridgeResponse response)
         {
             m_Completion.TrySetResult(response);

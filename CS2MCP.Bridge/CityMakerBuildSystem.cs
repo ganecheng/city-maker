@@ -34,6 +34,11 @@ namespace CS2MCP
         private EntityQuery m_RoadEdgeQuery;
 
         private GridJob m_Job;
+        private GridJob m_DemolitionJob;
+        private JArray m_PendingDemolitions;
+        private int m_DemolitionIndex;
+        private int m_DemolitionWaitFrames;
+        private BridgeRequest m_DemolitionRequest;
         private bool m_PausedByUs;
         private float m_SavedSpeed = 1f;
 
@@ -78,6 +83,11 @@ namespace CS2MCP
         {
             base.OnGameLoadingComplete(purpose, mode);
             m_Job = null;
+            m_DemolitionJob = null;
+            m_PendingDemolitions = null;
+            m_DemolitionIndex = 0;
+            m_DemolitionWaitFrames = 0;
+            m_DemolitionRequest = null;
             m_Ledger.Clear();
             m_LedgerSet.Clear();
             m_LedgerCity = null;
@@ -350,7 +360,7 @@ namespace CS2MCP
         {
             error = null;
             EnsureLedgerLoaded();
-            if (BatchActive || (m_Job != null && !BridgeGridBuilderSystem.IsFinished(m_Job)))
+            if (BatchActive || m_DemolitionJob != null || (m_Job != null && !BridgeGridBuilderSystem.IsFinished(m_Job)))
             {
                 error = "已有生成任务进行中";
                 return false;
@@ -372,6 +382,17 @@ namespace CS2MCP
                 m_BatchStopRequested = true;
                 m_State = "stopping";
                 m_Message = "正在停止…";
+                return true;
+            }
+            if (m_DemolitionJob != null)
+            {
+                m_DemolitionJob = null;
+                m_PendingDemolitions = null;
+                m_DemolitionRequest = null;
+                m_DemolitionIndex = 0;
+                m_State = "cancelled";
+                m_Message = "已停止";
+                RestoreSimulation();
                 return true;
             }
             if (m_Job == null || BridgeGridBuilderSystem.IsFinished(m_Job))
@@ -413,6 +434,17 @@ namespace CS2MCP
             m_LastBuilt = 0;
             m_LastFailed = 0;
             Mod.Log.Info($"CityMaker build submitted: {job.Pieces.Count} pieces via batch definitions (query='{query}')");
+            if (m_PendingDemolitions != null && m_PendingDemolitions.Count > 0)
+            {
+                m_DemolitionJob = job;
+                m_DemolitionIndex = 0;
+                m_DemolitionWaitFrames = 0;
+                m_DemolitionRequest = null;
+                m_State = "running";
+                m_Message = $"拆除挡路道路 0/{m_PendingDemolitions.Count}…";
+                Mod.Log.Info($"CityMaker will demolish {m_PendingDemolitions.Count} blocking road(s) before building");
+                return true;
+            }
             BeginBatchBuild(job);
             return true;
         }
@@ -424,6 +456,7 @@ namespace CS2MCP
             ParseQuery(query, request.Query);
             request.Query["pieces"] = "true";
             request.Query["limit"] = "1";
+            m_PendingDemolitions = null;
             BridgeResponse response;
             try
             {
@@ -466,6 +499,7 @@ namespace CS2MCP
                 error = "规划没有返回 pieces（缺少 pieces=true？）";
                 return null;
             }
+            m_PendingDemolitions = root["demolitions"] as JArray;
             JObject counts = root["counts"] as JObject ?? new JObject();
             JObject blockers = root["tunnelFailuresByBlocker"] as JObject ?? new JObject();
             int groundPieces = 0;
@@ -499,6 +533,8 @@ namespace CS2MCP
                 ["blockedExistingRoad"] = IntOf(counts, "blockedExistingRoad"),
                 ["blockedWaterBank"] = IntOf(counts, "blockedWaterBank"),
                 ["blockedRiver"] = IntOf(counts, "blockedRiver"),
+                ["blockedShoreBigWater"] = IntOf(counts, "blockedShoreBigWater"),
+                ["demolitions"] = IntOf(counts, "demolitions"),
                 ["bigWater"] = IntOf(counts, "bigWater"),
                 ["steep"] = IntOf(counts, "steep"),
                 ["tunnelPlanTotal"] = root.Value<int?>("tunnelPlanTotal") ?? 0,
@@ -676,12 +712,121 @@ namespace CS2MCP
             RestoreSimulation();
         }
 
+        private Entity FindExistingRoadEntity(string prefab, float x1, float z1, float x2, float z2)
+        {
+            PrefabSystem prefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
+            using (NativeArray<Entity> roads = m_RoadEdgeQuery.ToEntityArray(Allocator.Temp))
+            {
+                Entity best = Entity.Null;
+                float bestError = 4f;
+                foreach (Entity entity in roads)
+                {
+                    PrefabRef prefabRef = EntityManager.GetComponentData<PrefabRef>(entity);
+                    PrefabBase prefabBase = prefabSystem.GetPrefab<PrefabBase>(prefabRef.m_Prefab);
+                    if (prefabBase == null || !string.Equals(prefabBase.name, prefab, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    Curve curve = EntityManager.GetComponentData<Curve>(entity);
+                    float3 a = curve.m_Bezier.a;
+                    float3 d = curve.m_Bezier.d;
+                    float err1 = math.distance(new float2(a.x, a.z), new float2(x1, z1))
+                        + math.distance(new float2(d.x, d.z), new float2(x2, z2));
+                    float err2 = math.distance(new float2(a.x, a.z), new float2(x2, z2))
+                        + math.distance(new float2(d.x, d.z), new float2(x1, z1));
+                    float err = math.min(err1, err2);
+                    if (err < bestError)
+                    {
+                        bestError = err;
+                        best = entity;
+                    }
+                }
+                return best;
+            }
+        }
+
+        private void StepDemolitions()
+        {
+            if (m_DemolitionRequest != null)
+            {
+                m_DemolitionWaitFrames++;
+                if (!m_DemolitionRequest.IsCompleted)
+                {
+                    if (m_DemolitionWaitFrames > 900)
+                    {
+                        Mod.Log.Warn("CityMaker demolition request timed out");
+                        m_DemolitionRequest = null;
+                        m_DemolitionWaitFrames = 0;
+                        m_DemolitionIndex++;
+                    }
+                    return;
+                }
+                BridgeResponse response = m_DemolitionRequest.Result;
+                if (response != null && response.Status != 200)
+                {
+                    Mod.Log.Warn($"CityMaker demolition request failed: status={response.Status}");
+                }
+                m_DemolitionRequest = null;
+                m_DemolitionWaitFrames = 0;
+                m_DemolitionIndex++;
+            }
+            BridgeToolSystem tool = World.GetOrCreateSystemManaged<BridgeToolSystem>();
+            int total = m_PendingDemolitions != null ? m_PendingDemolitions.Count : 0;
+            while (m_DemolitionIndex < total)
+            {
+                JObject item = m_PendingDemolitions[m_DemolitionIndex] as JObject;
+                if (item == null)
+                {
+                    m_DemolitionIndex++;
+                    continue;
+                }
+                string prefab = item.Value<string>("prefab") ?? "Road";
+                float x1 = FloatOf(item, "x1");
+                float z1 = FloatOf(item, "z1");
+                float x2 = FloatOf(item, "x2");
+                float z2 = FloatOf(item, "z2");
+                Entity target = FindExistingRoadEntity(prefab, x1, z1, x2, z2);
+                if (target == Entity.Null)
+                {
+                    Mod.Log.Info($"CityMaker demolition skipped (road not found): {prefab} ({x1:F1},{z1:F1})->({x2:F1},{z2:F1})");
+                    m_DemolitionIndex++;
+                    continue;
+                }
+                if (tool.IsBusy)
+                {
+                    return;
+                }
+                var request = new BridgeRequest { Method = "POST", Path = "/build/demolish" };
+                if (!tool.TryQueueDemolish(target, prefab, request))
+                {
+                    return;
+                }
+                m_DemolitionRequest = request;
+                m_DemolitionWaitFrames = 0;
+                m_Message = $"拆除挡路道路 {m_DemolitionIndex + 1}/{total}…";
+                return;
+            }
+            GridJob job = m_DemolitionJob;
+            m_DemolitionJob = null;
+            m_PendingDemolitions = null;
+            m_DemolitionRequest = null;
+            m_DemolitionIndex = 0;
+            if (job != null)
+            {
+                BeginBatchBuild(job);
+            }
+        }
+
         [Preserve]
         protected override void OnUpdate()
         {
             try
             {
                 EnsureLedgerLoaded();
+                if (m_DemolitionJob != null)
+                {
+                    StepDemolitions();
+                }
                 if (m_BatchNeedsSubmit)
                 {
                     SubmitBatchDefinitions();
@@ -708,7 +853,15 @@ namespace CS2MCP
             int total = m_LastTotal;
             int built = m_LastBuilt;
             int failed = m_LastFailed;
-            if (BatchActive)
+            if (m_DemolitionJob != null)
+            {
+                state = "running";
+                processed = m_DemolitionIndex;
+                total = m_PendingDemolitions != null ? m_PendingDemolitions.Count : 0;
+                built = 0;
+                failed = 0;
+            }
+            else if (BatchActive)
             {
                 if (state != "stopping")
                 {
@@ -749,7 +902,11 @@ namespace CS2MCP
                 failed = m_Job.Count("failed");
             }
             string stage = state;
-            if (state == "running")
+            if (m_DemolitionJob != null)
+            {
+                stage = "demolish";
+            }
+            else if (state == "running")
             {
                 stage = BatchActive ? "batch" : (m_FallbackOverBatch ? "fallback" : "build");
             }

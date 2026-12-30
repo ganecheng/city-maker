@@ -611,7 +611,7 @@ namespace CS2MCP
                 int mergeIndex = -1;
                 for (int i = 1; i < zones.Count; i++)
                 {
-                    if (zones[i].RampStart <= zones[i - 1].RampEnd + 1f)
+                    if (zones[i].RampStart <= zones[i - 1].RampEnd + 20f)
                     {
                         mergeIndex = i - 1;
                         break;

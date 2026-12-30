@@ -12,7 +12,7 @@ namespace CS2MCP
     /// </summary>
     public sealed class CityMakerConfig
     {
-        public const int CurrentVersion = 9;
+        public const int CurrentVersion = 10;
 
         public int Primary = 800;
         public int Secondary = 400;
@@ -27,8 +27,8 @@ namespace CS2MCP
         public bool AllowSteepCorridor = true;
         public float JunctionClearance = 44f;
         public float EdgeMargin = 600f;
-        public float ObstacleClearance = 20f;
-        public float RiverBankClearance = 12f;
+        public float ObstacleClearance = 8f;
+        public float RiverBankClearance = 8f;
 
         public static string ConfigPath
         {
@@ -83,8 +83,8 @@ namespace CS2MCP
             BuildingClearance = Clamp(BuildingClearance, 0f, 20f, 2f);
             JunctionClearance = Clamp(JunctionClearance, 0f, 100f, 44f);
             EdgeMargin = Clamp(EdgeMargin, 0f, 1000f, 600f);
-            ObstacleClearance = Clamp(ObstacleClearance, 0f, 100f, 20f);
-            RiverBankClearance = Clamp(RiverBankClearance, 0f, 100f, 12f);
+            ObstacleClearance = Clamp(ObstacleClearance, 0f, 100f, 8f);
+            RiverBankClearance = Clamp(RiverBankClearance, 0f, 100f, 8f);
         }
 
         public JObject ToJObject()
@@ -221,6 +221,17 @@ namespace CS2MCP
                         if (Math.Abs(config.RiverBankClearance - 20f) < 0.01f)
                         {
                             config.RiverBankClearance = 12f;
+                        }
+                    }
+                    if (version < 10)
+                    {
+                        if (Math.Abs(config.ObstacleClearance - 20f) < 0.01f)
+                        {
+                            config.ObstacleClearance = 8f;
+                        }
+                        if (Math.Abs(config.RiverBankClearance - 12f) < 0.01f)
+                        {
+                            config.RiverBankClearance = 8f;
                         }
                     }
                     config.Save();

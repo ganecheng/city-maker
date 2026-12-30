@@ -1315,3 +1315,39 @@ C#）：
   `.qwen/dev-run/settings-backup` 还原原始 `Settings.coc`（152 行、2560x1440），修复后
   以 1600x900 dev 配置重启，`Settings.coc` 结构完整且 `Player.log` 无解析错误。
 - 收尾：测试 ledger 已清理，游戏/Steam 已关闭、设置已还原。
+
+## 44. 近海/大水域边缘下穿、挡路道路拆除与净距调回 8 m（2026-12-30）
+
+- 用户要求：① 允许近海/大水域边缘下穿；② 为促成隧道成功建设，允许拆掉一些旁边的道路；
+  ③ 因为允许拆路，道路与高速/铁路/输电线/河流之间的间距可以调小。
+- 实现（`RequestHandlers.CityPlan.cs`）：
+  - **大水域岸边下穿**：`AddCityWaterRun` 为 big run 也保留方向型 fallback 走廊
+    （`Kind = "bigWater"`）；`AddCityEdge` 区分大水域覆盖整条网格边（`BigWater`，仍不建
+    地面路）与只部分入水（`ShoreBigWater`，岸边网格边）。部分入水的岸边边可生成
+    `kind = bigWater` 下穿候选；隧道走廊不再用 `bigWater` 直接否决（走廊跨度可穿越大水域
+    边缘/大水域边）；全水覆盖的网格边仍不生成地面件。
+  - **挡路既有普通道路先拆后建**：`CityExistingRoad` 记录实体；`ClassifyEdgeAgainstObstacles`
+    与水系候选不再因 `ExistingRoadBlocked` 直接排除；走廊 blocker 去掉 `existingRoad` /
+    `existingRoadCrossing`；`CollectExistingRoadsInPlanWay` 检查隧道方案中非深埋段
+    （surface/rampDown/rampUp）与既有普通道路的距离（`本路半宽 + 既有路半宽 + 2 m`），
+    命中者写入响应 `demolitions`（含 prefab/index/version/端点坐标）与 `counts.demolitions`。
+  - **建设前拆除阶段**（`CityMakerBuildSystem.cs`）：`Start` 规划出 demolitions 后先进入
+    `demolish` 阶段，逐条按几何匹配当前道路实体并通过 `BridgeToolSystem.TryQueueDemolish`
+    走游戏推土机管线拆除（带超时/停止处理），全部完成后再 `BeginBatchBuild`；`StatusJson`
+    返回 `stage = "demolish"` 与拆除进度。
+  - **短间隔隧道区合并**（`RequestHandlers.Tunnel.cs`）：相邻隧道区的 `RampStart <=
+    前区 RampEnd + 1 m` 合并阈值提高到 **20 m**，消除如 Barrier Island 两张区间仅 2 m
+    地面碎段（`segment length after snapping is 2m; it must be 4-1500m`）的失败。
+- 配置（`CityMakerConfig.cs`，`CurrentVersion` 9 → **10**）：
+  - 默认 `ObstacleClearance` 20 → **8 m**、`RiverBankClearance` 12 → **8 m**；
+    `Sanitize` 兜底同步；v10 迁移仅把旧默认 20 / 12 改为 8 / 8，自定义保留；
+    UI `DEFAULT_CONFIG` 同步。
+- 实机验证（AllMapS，默认配置 v10）：
+  - 启动后旧 v9 配置自动迁移为 v10（`obstacleClearance=riverBankClearance=8`）；
+  - **13/13 地图构建失败 0**，合计 **48913 件全部建成**（账本 49899 条）；
+  - 拆除阶段实际触发：Sunshine Peninsula 3 条、Delta 2 条挡路既有普通道路被游戏推土机
+    管线拆除后隧道正常建成，所有地图 0 失败；
+  - 岸线 `ShoreBigWater` 候选在 13 张图共 6748 条（每图 124–1240 条），Plains 由 55 条
+    隧道方案（23 river）增至 78 条（22 条 `bigWater` 下穿成功），全图 3102/3102 建成；
+  - 2D 近邻节点告警 66 对（均来自加宽后隧道/坡道节点的二维近邻，非构建失败）。
+- 收尾：测试 ledger 已清理，游戏/Steam 已关闭、设置已还原。

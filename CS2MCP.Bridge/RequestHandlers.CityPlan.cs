@@ -39,6 +39,7 @@ namespace CS2MCP
             public string ClassName;
             public string Prefab;
             public bool BigWater;
+            public bool ShoreBigWater;
             public bool Steep;
             public bool HasRiver;
             public bool HasObstacle;
@@ -60,6 +61,7 @@ namespace CS2MCP
 
         private sealed class CityExistingRoad
         {
+            public Entity Entity;
             public string Prefab;
             public float HalfWidth;
             public Bezier4x3 Bezier;
@@ -530,6 +532,8 @@ namespace CS2MCP
             }
             int fallbackHorizontal = -1;
             int fallbackVertical = -1;
+            int fallbackShoreHorizontal = -1;
+            int fallbackShoreVertical = -1;
 
             // Network obstacle corridors: union-find over obstacle edges sharing an end node (same kind).
             List<ObstacleEdge> obstacleEdges = CollectObstacleEdges();
@@ -590,14 +594,16 @@ namespace CS2MCP
             {
                 horizontalRuns[(int)line.Coord] = BuildWaterRuns(
                     surface, waterDepth, maxWaterWidth, sampleStep, minX, maxX, line.Coord, true,
-                    waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical);
+                    waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical,
+                    ref fallbackShoreHorizontal, ref fallbackShoreVertical);
             }
             var verticalRuns = new Dictionary<int, List<CityWaterRun>>();
             foreach (CityGridLine line in xLines)
             {
                 verticalRuns[(int)line.Coord] = BuildWaterRuns(
                     surface, waterDepth, maxWaterWidth, sampleStep, minZ, maxZ, line.Coord, false,
-                    waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical);
+                    waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical,
+                    ref fallbackShoreHorizontal, ref fallbackShoreVertical);
             }
 
             List<CityBuildingFootprint> buildings = avoidBuildings
@@ -750,6 +756,8 @@ namespace CS2MCP
                 JunctionSpacing = gridStep,
             };
             var tunnelPlans = new List<CityTunnelPlan>();
+            var demolitionRoads = new List<CityExistingRoad>();
+            var demolitionSet = new HashSet<Entity>();
             var tunnelFailures = new List<object>();
             var tunnelFailureBlockerCounts = new SortedDictionary<string, int>();
             var tunnelFailureCombos = new SortedDictionary<string, int>();
@@ -865,26 +873,13 @@ namespace CS2MCP
                             : verticalEdgeOffset + lineIndex * zIntervals + k;
                         CityGridEdge spanEdge = edges[edgeId];
                         string blockerKind = null;
-                        if (spanEdge.BigWater)
-                        {
-                            blockerKind = "bigWater";
-                        }
-                        else if (spanEdge.Steep && !allowSteepCorridor)
+                        if (spanEdge.Steep && !allowSteepCorridor)
                         {
                             blockerKind = "steep";
                         }
                         else if (spanEdge.BuildingBlocked)
                         {
                             blockerKind = "building";
-                        }
-                        else if (spanEdge.ExistingRoadBlocked)
-                        {
-                            blockerKind = "existingRoad";
-                        }
-                        else if (existingRoads != null && existingRoads.Count > 0
-                            && SegmentCrossesExistingRoad(spanEdge.X1, spanEdge.Z1, spanEdge.X2, spanEdge.Z2, existingRoads))
-                        {
-                            blockerKind = "existingRoadCrossing";
                         }
                         if (blockerKind != null && !blockers.Contains(blockerKind))
                         {
@@ -992,6 +987,18 @@ namespace CS2MCP
                         lastBlockers = new List<string> { "obstacleOverlap" };
                         lastBlockingEdges = new List<object>();
                         break;
+                    }
+                    if (existingRoads != null && existingRoads.Count > 0)
+                    {
+                        var inWay = new List<CityExistingRoad>();
+                        CollectExistingRoadsInPlanWay(tp, RoadHalfWidthOf(crossingEdge.Level), existingRoads, inWay);
+                        foreach (CityExistingRoad road in inWay)
+                        {
+                            if (demolitionSet.Add(road.Entity))
+                            {
+                                demolitionRoads.Add(road);
+                            }
+                        }
                     }
                     for (int k = startIndex; k < endIndex; k++)
                     {
@@ -1113,7 +1120,7 @@ namespace CS2MCP
             }
 
             int countSurface = 0, countTunnelCrossing = 0, countTunnelCorridor = 0, countTunnelConflict = 0;
-            int countBlockedObstacle = 0, countBlockedObstacleNearby = 0, countBlockedWaterBank = 0, countBlockedRiver = 0, countBlockedBuilding = 0, countBlockedExistingRoad = 0, countBigWater = 0, countSteep = 0;
+            int countBlockedObstacle = 0, countBlockedObstacleNearby = 0, countBlockedWaterBank = 0, countBlockedRiver = 0, countBlockedBuilding = 0, countBlockedExistingRoad = 0, countBigWater = 0, countShoreBigWater = 0, countSteep = 0;
             float lengthSurface = 0f, lengthTunnel = 0f;
             foreach (CityGridEdge edge in edges)
             {
@@ -1155,6 +1162,10 @@ namespace CS2MCP
                 else if (edge.HasRiver)
                 {
                     countBlockedRiver++;
+                }
+                else if (edge.ShoreBigWater)
+                {
+                    countShoreBigWater++;
                 }
                 else if (edge.ObstacleBlocked)
                 {
@@ -1261,7 +1272,7 @@ namespace CS2MCP
                 pieceResults = new List<object>();
                 foreach (CityGridEdge edge in edges)
                 {
-                    if (edge.BigWater || edge.Steep || edge.BuildingBlocked || edge.ExistingRoadBlocked
+                    if (edge.BigWater || edge.ShoreBigWater || edge.Steep || edge.BuildingBlocked || edge.ExistingRoadBlocked
                         || edge.ObstacleBlocked || edge.WaterBankBlocked || edge.TunnelReplaced
                         || edge.TunnelConflictRemoved || edge.Selected || edge.HasObstacle || edge.HasRiver)
                     {
@@ -1317,6 +1328,21 @@ namespace CS2MCP
                 }
             }
 
+            var demolitionResults = new List<object>();
+            foreach (CityExistingRoad road in demolitionRoads)
+            {
+                demolitionResults.Add(new
+                {
+                    prefab = road.Prefab,
+                    index = road.Entity.Index,
+                    version = road.Entity.Version,
+                    x1 = Round3(road.Bezier.a.x),
+                    z1 = Round3(road.Bezier.a.z),
+                    x2 = Round3(road.Bezier.d.x),
+                    z2 = Round3(road.Bezier.d.z),
+                });
+            }
+
             return BridgeResponse.Json(new
             {
                 ok = true,
@@ -1344,8 +1370,10 @@ namespace CS2MCP
                     blockedRiver = countBlockedRiver,
                     blockedBuilding = countBlockedBuilding,
                     blockedExistingRoad = countBlockedExistingRoad,
+                    blockedShoreBigWater = countShoreBigWater,
                     bigWater = countBigWater,
                     steep = countSteep,
+                    demolitions = demolitionRoads.Count,
                 },
                 buildingCount = buildings.Count,
                 existingRoadJunctionTotal = existingRoadJunctionCount,
@@ -1363,6 +1391,7 @@ namespace CS2MCP
                 tunnelFailureCombos = tunnelFailureCombos,
                 tunnelFailures = tunnelFailures,
                 tunnelPlans = tunnelPlanResults,
+                demolitions = demolitionResults,
                 pieceTotal = pieceResults != null ? pieceResults.Count : 0,
                 pieces = pieceResults,
                 note = "tunnel segments when segments=true; buildable items when pieces=true; building/executor and UI are next",
@@ -1479,7 +1508,9 @@ namespace CS2MCP
             List<int> labelToComponent,
             List<CityCorridor> corridors,
             ref int fallbackHorizontal,
-            ref int fallbackVertical)
+            ref int fallbackVertical,
+            ref int fallbackShoreHorizontal,
+            ref int fallbackShoreVertical)
         {
             var runs = new List<CityWaterRun>();
             int sampleCount = math.max(2, (int)math.ceil((to - from) / sampleStep) + 1);
@@ -1498,14 +1529,16 @@ namespace CS2MCP
                 else if (!wet && runStart >= 0)
                 {
                     AddCityWaterRun(runs, runStart, i - 1, from, step, fixedCoord, horizontal, maxWaterWidth,
-                        waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical);
+                        waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical,
+                        ref fallbackShoreHorizontal, ref fallbackShoreVertical);
                     runStart = -1;
                 }
             }
             if (runStart >= 0)
             {
                 AddCityWaterRun(runs, runStart, sampleCount - 1, from, step, fixedCoord, horizontal, maxWaterWidth,
-                    waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical);
+                    waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical,
+                    ref fallbackShoreHorizontal, ref fallbackShoreVertical);
             }
             return runs;
         }
@@ -1523,7 +1556,9 @@ namespace CS2MCP
             List<int> labelToComponent,
             List<CityCorridor> corridors,
             ref int fallbackHorizontal,
-            ref int fallbackVertical)
+            ref int fallbackVertical,
+            ref int fallbackShoreHorizontal,
+            ref int fallbackShoreVertical)
         {
             float start = from + firstIndex * step - step * 0.5f;
             float end = from + lastIndex * step + step * 0.5f;
@@ -1575,7 +1610,28 @@ namespace CS2MCP
             }
             if (isBig)
             {
-                runs.Add(new CityWaterRun { Start = start, End = end, IsBig = true, CorridorId = -1 });
+                // Big water runs still keep a fallback corridor so shoreline edges
+                // (grid edges partially covered by big water) can become tunnel candidates.
+                int shoreCorridor;
+                if (horizontal)
+                {
+                    if (fallbackShoreHorizontal < 0)
+                    {
+                        fallbackShoreHorizontal = corridors.Count;
+                        corridors.Add(new CityCorridor { Id = fallbackShoreHorizontal, Kind = "bigWater", Axis = new float2(0f, 1f), UMin = -7168f, UMax = 7168f, Length = 14336f });
+                    }
+                    shoreCorridor = fallbackShoreHorizontal;
+                }
+                else
+                {
+                    if (fallbackShoreVertical < 0)
+                    {
+                        fallbackShoreVertical = corridors.Count;
+                        corridors.Add(new CityCorridor { Id = fallbackShoreVertical, Kind = "bigWater", Axis = new float2(1f, 0f), UMin = -7168f, UMax = 7168f, Length = 14336f });
+                    }
+                    shoreCorridor = fallbackShoreVertical;
+                }
+                runs.Add(new CityWaterRun { Start = start, End = end, IsBig = true, CorridorId = shoreCorridor });
             }
             else if (end - start <= maxWaterWidth * 4f || corridorId >= 0)
             {
@@ -1636,6 +1692,10 @@ namespace CS2MCP
             float lo = math.min(a, b);
             float hi = math.max(a, b);
             float bankPadding = RoadHalfWidthOf(line.Level) + riverBankClearance;
+            bool shoreBig = false;
+            float shoreStart = 0f;
+            float shoreEnd = 0f;
+            int shoreCorridor = -1;
             foreach (CityWaterRun run in runs)
             {
                 if (run.End <= lo || run.Start >= hi)
@@ -1648,12 +1708,25 @@ namespace CS2MCP
                 }
                 if (run.IsBig)
                 {
-                    edge.BigWater = true;
+                    bool coversEdge = run.Start <= lo + 1f && run.End >= hi - 1f;
+                    if (coversEdge)
+                    {
+                        edge.BigWater = true;
+                    }
+                    else
+                    {
+                        // Shoreline edge: big water only covers part of this grid edge.
+                        edge.ShoreBigWater = true;
+                        shoreBig = true;
+                        shoreStart = math.max(lo, run.Start);
+                        shoreEnd = math.min(hi, run.End);
+                        shoreCorridor = run.CorridorId;
+                    }
                 }
                 else if (!edge.BigWater)
                 {
                     edge.HasRiver = true;
-                    if (run.CorridorId >= 0 && !edge.BuildingBlocked && !edge.ExistingRoadBlocked)
+                    if (run.CorridorId >= 0 && !edge.BuildingBlocked)
                     {
                         float overlapStart = math.max(lo, run.Start);
                         float overlapEnd = math.min(hi, run.End);
@@ -1672,7 +1745,22 @@ namespace CS2MCP
                     }
                 }
             }
-            if (!edge.BigWater && !edge.BuildingBlocked && !edge.ExistingRoadBlocked)
+            if (shoreBig && !edge.BigWater && !edge.HasRiver && shoreCorridor >= 0 && !edge.BuildingBlocked)
+            {
+                float center = (shoreStart + shoreEnd) * 0.5f;
+                candidates.Add(new CityCrossingCandidate
+                {
+                    EdgeId = edge.Id,
+                    CorridorId = shoreCorridor,
+                    Kind = "bigWater",
+                    U = 0f,
+                    Station = center - lo,
+                    X = horizontal ? center : x1,
+                    Z = horizontal ? z1 : center,
+                    Level = line.Level,
+                });
+            }
+            if (!edge.BigWater && !edge.ShoreBigWater && !edge.BuildingBlocked && !edge.ExistingRoadBlocked)
             {
                 float sampleLength = math.distance(new float2(x1, z1), new float2(x2, z2));
                 int slopeSamples = math.max(2, (int)math.ceil(sampleLength / 10f));
@@ -1701,7 +1789,7 @@ namespace CS2MCP
             float x2,
             float z2)
         {
-            if (edge.BigWater || edge.Steep || edge.BuildingBlocked || edge.ExistingRoadBlocked)
+            if (edge.BigWater || edge.ShoreBigWater || edge.Steep || edge.BuildingBlocked)
             {
                 return;
             }
@@ -1801,6 +1889,58 @@ namespace CS2MCP
                 }
             }
             return false;
+        }
+
+        private static void CollectExistingRoadsInPlanWay(
+            TunnelPlanData plan,
+            float halfWidth,
+            List<CityExistingRoad> roads,
+            List<CityExistingRoad> result)
+        {
+            if (plan?.Segments == null || roads == null)
+            {
+                return;
+            }
+            foreach (TunnelPlanSegment seg in plan.Segments)
+            {
+                if (seg.Role == "tunnel")
+                {
+                    continue;
+                }
+                float2 a = new float2(seg.X1, seg.Z1);
+                float2 b = new float2(seg.X2, seg.Z2);
+                float minX = math.min(seg.X1, seg.X2);
+                float maxX = math.max(seg.X1, seg.X2);
+                float minZ = math.min(seg.Z1, seg.Z2);
+                float maxZ = math.max(seg.Z1, seg.Z2);
+                foreach (CityExistingRoad road in roads)
+                {
+                    if (result.Contains(road))
+                    {
+                        continue;
+                    }
+                    float clearance = halfWidth + road.HalfWidth + 2f;
+                    if (road.Max.x < minX - clearance || road.Min.x > maxX + clearance
+                        || road.Max.y < minZ - clearance || road.Min.y > maxZ + clearance)
+                    {
+                        continue;
+                    }
+                    float2 prev = MathUtils.Position(road.Bezier, 0f).xz;
+                    for (int k = 1; k <= 12; k++)
+                    {
+                        float2 cur = MathUtils.Position(road.Bezier, k / 12f).xz;
+                        float d = math.min(
+                            math.min(PointSegmentDistance(prev, a, b), PointSegmentDistance(cur, a, b)),
+                            math.min(PointSegmentDistance(a, prev, cur), PointSegmentDistance(b, prev, cur)));
+                        if (d < clearance)
+                        {
+                            result.Add(road);
+                            break;
+                        }
+                        prev = cur;
+                    }
+                }
+            }
         }
 
         private static bool SegmentOverlapsExistingRoad(
@@ -2034,6 +2174,7 @@ namespace CS2MCP
                     float2 max = math.max(math.max(bezier.a.xz, bezier.b.xz), math.max(bezier.c.xz, bezier.d.xz));
                     result.Add(new CityExistingRoad
                     {
+                        Entity = entity,
                         Prefab = prefab.name,
                         HalfWidth = halfWidth,
                         Bezier = bezier,
