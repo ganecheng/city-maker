@@ -12,19 +12,21 @@ namespace CS2MCP
     /// </summary>
     public sealed class CityMakerConfig
     {
+        public const int CurrentVersion = 4;
+
         public int Primary = 500;
         public int Secondary = 250;
         public int Local = 125;
         public float MaxTerrainSlope = 0.15f;
         public float WaterDepth = 0.5f;
-        public float MaxWaterWidth = 180f;
+        public float MaxWaterWidth = 400f;
         public float CrossingSpacing = 1000f;
         public float SampleStep = 25f;
         public float BuildingClearance = 2f;
         public bool AvoidBuildings = true;
-        public bool AllowSteepCorridor = false;
+        public bool AllowSteepCorridor = true;
         public float JunctionClearance = 44f;
-        public float EdgeMargin = 125f;
+        public float EdgeMargin = 800f;
         public float ObstacleClearance = 8f;
         public float RiverBankClearance = 8f;
 
@@ -75,12 +77,12 @@ namespace CS2MCP
             }
             MaxTerrainSlope = Clamp(MaxTerrainSlope, 0.02f, 0.5f, 0.15f);
             WaterDepth = Math.Max(0.05f, Math.Min(50f, IsFinite(WaterDepth) ? WaterDepth : 0.5f));
-            MaxWaterWidth = Math.Max(20f, Math.Min(2000f, IsFinite(MaxWaterWidth) ? MaxWaterWidth : 180f));
+            MaxWaterWidth = Math.Max(20f, Math.Min(2000f, IsFinite(MaxWaterWidth) ? MaxWaterWidth : 400f));
             CrossingSpacing = Clamp(CrossingSpacing, 100f, 5000f, 1000f);
             SampleStep = Clamp(SampleStep, 5f, 100f, 25f);
             BuildingClearance = Clamp(BuildingClearance, 0f, 20f, 2f);
             JunctionClearance = Clamp(JunctionClearance, 0f, 100f, 44f);
-            EdgeMargin = Clamp(EdgeMargin, 0f, 1000f, 125f);
+            EdgeMargin = Clamp(EdgeMargin, 0f, 1000f, 800f);
             ObstacleClearance = Clamp(ObstacleClearance, 0f, 100f, 8f);
             RiverBankClearance = Clamp(RiverBankClearance, 0f, 100f, 8f);
         }
@@ -89,7 +91,7 @@ namespace CS2MCP
         {
             return new JObject
             {
-                ["version"] = 1,
+                ["version"] = CurrentVersion,
                 ["primary"] = Primary,
                 ["secondary"] = Secondary,
                 ["local"] = Local,
@@ -144,7 +146,31 @@ namespace CS2MCP
                     return config;
                 }
                 JObject parsed = JObject.Parse(File.ReadAllText(path));
+                int version = ReadInt(parsed, "version", 0);
                 config.Apply(parsed);
+                if (version < CurrentVersion)
+                {
+                    if (version < 2)
+                    {
+                        config.AllowSteepCorridor = true;
+                    }
+                    if (version < 3)
+                    {
+                        if (Math.Abs(config.MaxWaterWidth - 180f) < 0.01f)
+                        {
+                            config.MaxWaterWidth = 300f;
+                        }
+                        if (Math.Abs(config.EdgeMargin - 125f) < 0.01f)
+                        {
+                            config.EdgeMargin = 800f;
+                        }
+                    }
+                    if (version < 4 && Math.Abs(config.MaxWaterWidth - 300f) < 0.01f)
+                    {
+                        config.MaxWaterWidth = 400f;
+                    }
+                    config.Save();
+                }
             }
             catch (Exception e)
             {

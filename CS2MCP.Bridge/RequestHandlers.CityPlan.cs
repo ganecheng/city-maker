@@ -496,7 +496,10 @@ namespace CS2MCP
                     }
                     float minorWidth = vMax - vMin;
                     float majorLength = uMax - uMin;
-                    bool isRiver = minorWidth <= maxWaterWidth && majorLength >= maxWaterWidth * 1.5f;
+                    // Keep the minimum river length independent from maxWaterWidth so
+                    // widening the allowed river width never rejects existing rivers.
+                    const float riverMinLength = 270f;
+                    bool isRiver = minorWidth <= maxWaterWidth && majorLength >= riverMinLength;
                     if (isRiver)
                     {
                         var corridor = new CityCorridor

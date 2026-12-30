@@ -1021,3 +1021,88 @@ C#）：
   `CityMakerUISystem.cs`、`ui/src/mods/cityMakerTopLeft.tsx`、
   `ui/src/mods/cityMakerTopLeft.module.scss`、`README.md`、`docs/research.md`、
   `docs/roadmap.md`。
+
+## 33. allowSteepCorridor 默认开启与勾选框（2026-12-30）
+
+- 用户决定：`allowSteepCorridor` 默认改为 `true`，并在 CM 面板中做成勾选框（可见）。
+- 实现：
+  - `CityMakerConfig.CurrentVersion = 2`，`AllowSteepCorridor` 默认 `true`；
+    `Load()` 读取旧版本配置（version < 2）时自动把 `allowSteepCorridor` 迁移为 `true` 并写回 v2；
+    已保存的 v2 配置仍尊重用户显式设置（可手动改回 false）。
+  - `PlanCity` 默认值链路不变：查询参数 > `config.json` > 类默认；因此默认生成会自动走
+    `allowSteepCorridor=true`。
+  - UI：`DEFAULT_CONFIG.allowSteepCorridor=true`；参数设置 `<details open>` 默认展开，
+    `allowSteepCorridor` / `avoidBuildings` 勾选框放在参数表单顶部，直接可见可切换。
+  - `README.md` 更新默认值与已知限制说明。
+- 实机验证：
+  - 旧 `config.json`（version 1, `allowSteepCorridor=false`）启动后自动写为 version 2、
+    `allowSteepCorridor: true`；
+  - 新建 River Valley 默认 `/plan/city?segments=true`：`parameters.allowSteepCorridor=true`，
+    隧道方案 `rail 10 / river 8 / highway 7 / powerline 6`，失败 13（bigWater 等）；
+    （此前 `allowSteepCorridor=true` 全图实跑 9925 件 0 失败、账本 9991）
+  - C# / UI webpack 构建通过；测试 ledger 已清理，游戏与 Steam 已关闭、设置已还原。
+- 当前主要默认常量（供后续评估）：
+  - 配置项：primary500 / secondary250 / local125 / maxTerrainSlope0.15 / waterDepth0.5 /
+    maxWaterWidth180 / crossingSpacing1000 / sampleStep25 / buildingClearance2 /
+    avoidBuildings true / allowSteepCorridor true / junctionClearance44 / edgeMargin125 /
+    obstacleClearance8 / riverBankClearance8。
+  - 内部固定：mapHalf7168、waterRes256、坡度采样步长10m（梯度差分 d=8m）、
+    MinSurfacePieceLength20、MaxTunnelPieceLength195、既有路端点保护10m/并行余量1.5m、
+    隧道采样步长4m、depthMargin2（requiredDepth=limit*3+2=14m）、
+    portalMargin=max(20,width*1.5+10)（Large58/Medium46/Small34）、
+    maxGrade=min(prefabMaxSlope,0.10)/fallback0.08、mergeGap=max(60,2*nominalRamp+40)、
+    junctionClearance 实际取 max(44, 2*路半宽)、走廊 extra 1..12、MaxRouteLength3200、
+    跨点最小间距=0.6*crossingSpacing(600m)、短 surface 并入阈值8m、
+    批量静置30帧/匹配容差3.5m/超时3600帧、回退超时10s。
+
+## 34. 河流宽度阈值、地图边缘留距与既有隧道避让（2026-12-30）
+
+- 用户决定：
+  - 河流阈值调大一些：`maxWaterWidth` 默认 180 → **300 m**；同时把河流最短主轴长度从
+    `maxWaterWidth×1.5`（会随宽度阈值同步变大，反而可能漏掉短河）解耦为固定
+    `riverMinLength = 270 m`；
+  - 地图边缘间距默认 125 → **800 m**（网格线范围 ±7168−800=±6368，最外实际网格线 ±6250，
+    距地图边界约 918 m；River Valley 网格线 113×113 → 101×101，边数 20200）。
+- 配置迁移：`CityMakerConfig.CurrentVersion = 3`；读旧版本 config 时：
+  - v1 → `allowSteepCorridor=true`；
+  - v2 → 若 `maxWaterWidth` 仍为旧默认 180 则升为 300，若 `edgeMargin` 仍为旧默认 125 则升为 800
+    （已自定义的其他值保留）；写回 v3。UI `DEFAULT_CONFIG` 同步。
+- 回归中发现并修复：默认 `allowSteepCorridor=true` 后 Tampere 的 river 隧道方案会穿过既有地下
+  高速隧道，导致 1 件 `Small Road tunnel` `InvalidShape`。`ObstacleEdge` 增加 `IsTunnel`
+  （由 `Composition.m_Edge` 的 `NetCompositionData.m_Flags.m_General & Tunnel` 判定）；
+  `ComputeTunnelPlan` 若路线与既有地下障碍隧道相交则直接拒绝
+  （`route crosses an existing underground obstacle tunnel`）。修复后 Tampere 构建失败清零。
+- 验证：
+  - River Valley 宽度阈值对比（旧耦合公式）：180→river plans 8；220/240/260/300→7
+    （长度门槛 1.5×宽度 变大导致少一条河）；解耦 + 300 后恢复 river plans 8；
+  - 配置自动迁移实测：v2（180/125）→ v3（300/800，allowSteep 保持 true）；
+  - 新默认 River Valley：网格 101×101、边 20200，全图 **9909 件成功 / 失败 0**，账本 9974；
+  - 13 张内置地图回归（AllMapG，round7）：合计 **103024 件全部成功、失败 0**，
+    节点重叠对仅剩：Tampere 1 对（13.5 m，Large 32 vs Small 16 端点在 3500/3513.5）、
+    Barrier Island 1 对（4.4 m，Medium×Medium 1250 附近）、Corral Riches 1 对（31.99 vs 32 m，
+    0.01 m 取整）；其余 10 张地图 0 对。前两对来自 `allowSteepCorridor=true` 新增隧道走廊的
+    坡道/洞口邻近节点，属保守开启陡坡走廊的已知代价。
+  - 全部测试 ledger 已清理，游戏与 Steam 已关闭、设置已还原。
+
+## 35. 河流宽度阈值继续上调到 400 m（2026-12-30）
+
+- 用户决定：河流阈值继续调大。
+- 宽度档位实测（新 River Valley 档，`/plan/city?segments=true&maxWaterWidth=...`）：
+  - 300 m：riverPlans=9；360 / 420 / 500 / 600 / 800 / 1000 m：riverPlans=10（之后进入平台，
+    不再增加）；`bigWater` 891→875。综合取 **400 m** 作为新默认。
+- 实现：
+  - `CityMakerConfig.MaxWaterWidth` 默认 300→**400 m**；`Sanitize` 回退值同步 400；
+    `CurrentVersion = 4`；
+  - 旧配置迁移：v1→`allowSteepCorridor=true`；v2 旧默认 180/125→300/800；v3 且
+    `maxWaterWidth` 仍为旧默认 300 → 400（用户自定义的其他值保留），写回 v4；
+  - UI `DEFAULT_CONFIG.maxWaterWidth = 400`；README 配置表与 v4 迁移说明更新；
+  - 河流最短主轴仍固定 `riverMinLength = 270 m`（不随宽度阈值变化）。
+- 验证：
+  - 现有 v3 配置启动后自动写为 `version: 4, maxWaterWidth: 400`；
+  - River Valley 新默认（`maxWaterWidth=400, edgeMargin=800`）：
+    `rail 10 / river 9 / highway 7 / powerline 6`（tunnelPlanTotal 32，失败 13 主要 bigWater）；
+    全图 **9899 件成功 / 失败 0**，账本 9967；
+  - 13 张内置地图回归（AllMapH）：**13/13 构建失败 0**；节点重叠检测剩 Highlands /
+    Lakeland / Barrier Island 各 1 对（`allowSteepCorridor=true` 新增隧道走廊的坡道邻近节点）
+    与 Corral Riches 31.99 vs 32 m 的 0.01 m 取整项，其余 9 张地图 0 对。
+  - 测试 ledger 已全部清理，游戏与 Steam 已关闭、设置已还原。

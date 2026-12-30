@@ -75,6 +75,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 - 面板保存会写回 `config.json`；直接编辑该文件后约 1 秒内面板会自动重新读取（规划时也会读取）。
 - `/plan/city` 的查询参数（如 `maxTerrainSlope=0.16`）会覆盖本次调用的配置值。
 - 参数会做范围校验；未知字段会被忽略。
+- 配置当前为 v4：旧版 `config.json` 会自动迁移（v1 开启 `allowSteepCorridor`；v2 的默认
+  `maxWaterWidth=180` / `edgeMargin=125` 升为 `300` / `800`；v3 的默认 `maxWaterWidth=300`
+  升为 `400`，已自定义的值保持不变）。
 
 | 字段 | 默认值 | 说明 |
 | --- | ---: | --- |
@@ -83,24 +86,25 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 | `local` | 125 | 支路间距（m），对应 Small Road |
 | `maxTerrainSlope` | 0.15 | 最大地形坡度（道路 prefab 上限为 0.2） |
 | `junctionClearance` | 44 | 隧道坡道/洞口与网格路口的最小距离（m） |
-| `edgeMargin` | 125 | 地图边缘内缩留距（m） |
+| `edgeMargin` | 800 | 地图边缘内缩留距（m）；默认网格最外线约 ±6250（距地图边界 ±7168 实际约 918 m） |
 | `obstacleClearance` | 8 | 道路与高速/铁路/输电线的额外净距（m） |
 | `riverBankClearance` | 8 | 道路与河岸/水岸的额外净距（m） |
 | `crossingSpacing` | 1000 | 同一障碍走廊内下穿点的期望间隔（m） |
-| `maxWaterWidth` | 180 | 可作为河流下穿的最大水域宽度（m） |
+| `maxWaterWidth` | 400 | 可作为河流下穿的最大水域宽度（m）；河流还要求主轴长度 ≥ 270 m（内部常量） |
 | `waterDepth` | 0.5 | 判定水域的最小水深（m） |
 | `sampleStep` | 25 | 水上/地形采样步长（m） |
 | `buildingClearance` | 2 | 道路与建筑的额外净距（m） |
 | `avoidBuildings` | true | 是否避让建筑/设施 |
-| `allowSteepCorridor` | false | 是否允许隧道走廊跨度包含陡坡（开启会增加隧道机会，也会增加坡道冲突删边） |
+| `allowSteepCorridor` | true | 是否允许隧道走廊跨度包含陡坡；默认开启以支持河谷等陡坡旁的河流/障碍下穿，会增加坡道冲突删边 |
 
 ## 已知限制
 
 - 既有普通道路：为稳定全地图 0 失败，遇到地图自带普通道路（弯道/贴边）时采用
   **整边避让**，暂不自动切分接入（`existingRoadJunctionTotal = 0`）。
 - 高速公路不建立互通立交；新路网仅在下方或上方穿越，不自动连入高速。
-- 大水域、陡坡、建筑/设施区域会被避让，可能留下缺口；默认不开启陡坡走廊隧道。
-- 坡道附近冲突的垂直道路会被删除，可能产生少量断头路。
+- 大水域、陡坡、建筑/设施区域会被避让，可能留下缺口；`allowSteepCorridor` 默认开启
+  （可在面板参数设置中关闭），开启后河流等障碍隧道更易生成，但坡道冲突删边更多。
+- 坡道附近冲突的垂直道路会被删除，可能产生少量断头路；`allowSteepCorridor=true` 时更明显。
 - 不支持自动跨线桥；隧道优先，桥梁不在自动生成范围内。
 - 生成结果基于当前城市地形/既有网络；读取旧存档或游戏版本升级后可能不同。
 - 已在全部 13 张内置地图上验证构建：合计 120984 件，0 失败、0 实际节点重叠；车辆

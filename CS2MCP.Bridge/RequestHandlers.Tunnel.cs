@@ -27,6 +27,7 @@ namespace CS2MCP
             public Bezier4x3 Bezier;
             public float Length;
             public float HalfWidth;
+            public bool IsTunnel;
             public float2 Min;
             public float2 Max;
             public Entity StartNode;
@@ -107,6 +108,18 @@ namespace CS2MCP
                             halfWidth = geometry.m_DefaultWidth * 0.5f;
                         }
                     }
+                    bool isTunnel = false;
+                    if (EntityManager.HasComponent<Game.Net.Composition>(entity))
+                    {
+                        Game.Net.Composition composition = EntityManager.GetComponentData<Game.Net.Composition>(entity);
+                        if (composition.m_Edge != Entity.Null
+                            && EntityManager.Exists(composition.m_Edge)
+                            && EntityManager.HasComponent<NetCompositionData>(composition.m_Edge))
+                        {
+                            NetCompositionData compositionData = EntityManager.GetComponentData<NetCompositionData>(composition.m_Edge);
+                            isTunnel = (compositionData.m_Flags.m_General & CompositionFlags.General.Tunnel) != 0;
+                        }
+                    }
                     Bezier4x3 bezier = curve.m_Bezier;
                     float2 min = math.min(math.min(bezier.a.xz, bezier.b.xz), math.min(bezier.c.xz, bezier.d.xz));
                     float2 max = math.max(math.max(bezier.a.xz, bezier.b.xz), math.max(bezier.c.xz, bezier.d.xz));
@@ -117,6 +130,7 @@ namespace CS2MCP
                         Bezier = bezier,
                         Length = curve.m_Length,
                         HalfWidth = halfWidth,
+                        IsTunnel = isTunnel,
                         Min = min,
                         Max = max,
                         StartNode = edge.m_Start,
@@ -523,6 +537,42 @@ namespace CS2MCP
             }
 
             hits.Sort((left, right) => left.IntervalStart.CompareTo(right.IntervalStart));
+            bool crossesExistingTunnel = false;
+            foreach (ObstacleEdge edge in edges)
+            {
+                if (!edge.IsTunnel)
+                {
+                    continue;
+                }
+                float2 prev = MathUtils.Position(edge.Bezier, 0f).xz;
+                for (int k = 1; k <= subSegments && !crossesExistingTunnel; k++)
+                {
+                    float2 cur = MathUtils.Position(edge.Bezier, k / (float)subSegments).xz;
+                    float2 seg = cur - prev;
+                    float denom = routeVec.x * seg.y - routeVec.y * seg.x;
+                    if (math.abs(denom) > 1e-6f)
+                    {
+                        float2 delta = prev - a;
+                        float routeT = (delta.x * seg.y - delta.y * seg.x) / denom;
+                        float edgeT = (delta.x * routeVec.y - delta.y * routeVec.x) / denom;
+                        if (routeT >= 0f && routeT <= 1f && edgeT >= 0f && edgeT <= 1f)
+                        {
+                            crossesExistingTunnel = true;
+                        }
+                    }
+                    prev = cur;
+                }
+                if (crossesExistingTunnel)
+                {
+                    break;
+                }
+            }
+            if (crossesExistingTunnel)
+            {
+                plan.ErrorCode = 409;
+                plan.Error = "route crosses an existing underground obstacle tunnel";
+                return plan;
+            }
             var intervals = new List<ObstacleHit>();
             foreach (ObstacleHit hit in hits)
             {

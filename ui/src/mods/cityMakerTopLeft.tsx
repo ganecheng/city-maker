@@ -42,14 +42,14 @@ const DEFAULT_CONFIG: PlanConfig = {
   local: 125,
   maxTerrainSlope: 0.15,
   waterDepth: 0.5,
-  maxWaterWidth: 180,
+  maxWaterWidth: 400,
   crossingSpacing: 1000,
   sampleStep: 25,
   buildingClearance: 2,
   avoidBuildings: true,
-  allowSteepCorridor: false,
+  allowSteepCorridor: true,
   junctionClearance: 44,
-  edgeMargin: 125,
+  edgeMargin: 800,
   obstacleClearance: 8,
   riverBankClearance: 8,
 };
@@ -365,22 +365,8 @@ export const CityMakerTopLeft = () => {
             全图分级路网（主 500 m / 次 250 m / 支 125 m）+ 自动隧道；生成时自动暂停游戏，期间可停止。
             已生成过后不再重复生成；如需重来请重开一张新地图。
           </div>
-          <details className={styles.configDetails}>
+          <details open className={styles.configDetails}>
             <summary>参数设置（保存后下次生成生效）</summary>
-            <div className={styles.configGrid}>
-              {NUMERIC_CONFIG_FIELDS.map(field => (
-                <label key={field.key} className={styles.configField}>
-                  <span>{field.label}</span>
-                  <input
-                    className={styles.configInput}
-                    type="number"
-                    step={field.step ?? "1"}
-                    value={draftConfig[field.key]}
-                    onChange={event => updateConfig(field.key, Number(event.target.value))}
-                  />
-                </label>
-              ))}
-            </div>
             <label className={styles.configCheck}>
               <input
                 type="checkbox"
@@ -397,6 +383,20 @@ export const CityMakerTopLeft = () => {
               />
               避开建筑与设施（avoidBuildings）
             </label>
+            <div className={styles.configGrid}>
+              {NUMERIC_CONFIG_FIELDS.map(field => (
+                <label key={field.key} className={styles.configField}>
+                  <span>{field.label}</span>
+                  <input
+                    className={styles.configInput}
+                    type="number"
+                    step={field.step ?? "1"}
+                    value={draftConfig[field.key]}
+                    onChange={event => updateConfig(field.key, Number(event.target.value))}
+                  />
+                </label>
+              ))}
+            </div>
             <div className={styles.configActions}>
               <button className={styles.configButton} onClick={saveConfig}>
                 保存参数
