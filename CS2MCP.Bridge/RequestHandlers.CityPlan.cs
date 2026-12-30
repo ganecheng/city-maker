@@ -302,10 +302,10 @@ namespace CS2MCP
         {
             switch (level)
             {
-                case 0: return "Large Road";
-                case 1: return "Medium Road";
-                case 2: return "Small Road";
-                default: return "Small Road";
+                case 0: return "XL Road Divided";
+                case 1: return "Large Road Divided";
+                case 2: return "Large Road";
+                default: return "Large Road";
             }
         }
 
@@ -933,7 +933,8 @@ namespace CS2MCP
                         rx2 = crossingEdge.X1;
                         rz2 = routeEndCoord;
                     }
-                    tunnelOptions.JunctionClearance = math.max(junctionClearance, RoadHalfWidthOf(crossingEdge.Level) * 2f);
+                    tunnelOptions.JunctionClearance = math.max(junctionClearance,
+                        RoadHalfWidthOf(crossingEdge.Level) + MaxRoadHalfWidth + 12f);
                     TunnelPlanData tp = ComputeTunnelPlan(crossingEdge.Prefab, rx1, rz1, rx2, rz2, tunnelOptions, obstacleEdges);
                     if (tp.ErrorCode != 0)
                     {
@@ -1268,7 +1269,9 @@ namespace CS2MCP
                     }
                     float length = math.distance(new float2(edge.X1, edge.Z1), new float2(edge.X2, edge.Z2));
                     List<float> splits = FindExistingRoadCrossings(edge, existingRoads);
-                    float minJunctionGap = math.max(junctionClearance, MinSurfacePieceLength);
+                    float minJunctionGap = math.max(
+                        math.max(junctionClearance, MinSurfacePieceLength),
+                        RoadHalfWidthOf(edge.Level) + MaxRoadHalfWidth + 12f);
                     bool nearJunctionSplit = false;
                     for (int i = 0; i < splits.Count; i++)
                     {
@@ -1305,9 +1308,11 @@ namespace CS2MCP
                 {
                     string prefabName = PrefabOf(cityPlan.Crossing.Level);
                     string group = "tunnel:" + cityPlan.Crossing.Kind;
+                    float planJunctionClearance = math.max(junctionClearance,
+                        RoadHalfWidthOf(cityPlan.Crossing.Level) + MaxRoadHalfWidth + 12f);
                     foreach (TunnelPlanSegment seg in cityPlan.Plan.Segments)
                     {
-                        AddTunnelSegmentPieces(pieceResults, group, prefabName, seg, xLines, zLines, heightData, junctionClearance);
+                        AddTunnelSegmentPieces(pieceResults, group, prefabName, seg, xLines, zLines, heightData, planJunctionClearance);
                     }
                 }
             }
@@ -1324,7 +1329,7 @@ namespace CS2MCP
                     xLines = xLines.Count,
                     zLines = zLines.Count,
                     edges = edges.Count,
-                    prefabs = new { primary = "Large Road", secondary = "Medium Road", local = "Small Road" },
+                    prefabs = new { primary = "XL Road Divided", secondary = "Large Road Divided", local = "Large Road" },
                 },
                 parameters = new { maxTerrainSlope, waterDepth, maxWaterWidth, crossingSpacing, sampleStep, buildingClearance, avoidBuildings, allowSteepCorridor, junctionClearance, edgeMargin, obstacleClearance, riverBankClearance },
                 counts = new
@@ -1808,13 +1813,10 @@ namespace CS2MCP
         {
             float2 a = new float2(x1, z1);
             float2 b = new float2(x2, z2);
-            float2 vec = b - a;
-            float length = math.length(vec);
-            if (length < 1e-4f)
+            if (math.lengthsq(b - a) < 1e-8f)
             {
                 return false;
             }
-            float2 dir = vec / length;
             float minX = math.min(x1, x2);
             float maxX = math.max(x1, x2);
             float minZ = math.min(z1, z2);
@@ -1831,21 +1833,12 @@ namespace CS2MCP
                 for (int k = 1; k <= 8; k++)
                 {
                     float2 cur = MathUtils.Position(road.Bezier, k / 8f).xz;
-                    float2 seg = cur - prev;
-                    float segLength = math.length(seg);
-                    if (segLength > 1e-3f)
+                    float d = math.min(
+                        math.min(PointSegmentDistance(prev, a, b), PointSegmentDistance(cur, a, b)),
+                        math.min(PointSegmentDistance(a, prev, cur), PointSegmentDistance(b, prev, cur)));
+                    if (d < clearance)
                     {
-                        float2 segDir = seg / segLength;
-                        float sinAngle = math.abs(dir.x * segDir.y - dir.y * segDir.x);
-                        if (sinAngle < 0.35f)
-                        {
-                            float d1 = PointSegmentDistance(prev, a, b);
-                            float d2 = PointSegmentDistance(cur, a, b);
-                            if (math.min(d1, d2) < clearance)
-                            {
-                                return true;
-                            }
-                        }
+                        return true;
                     }
                     prev = cur;
                 }
@@ -1933,13 +1926,15 @@ namespace CS2MCP
             return math.distance(point, a + delta * t);
         }
 
+        private const float MaxRoadHalfWidth = 20f;
+
         private static float RoadHalfWidthOf(int level)
         {
             switch (level)
             {
-                case 0: return 16f;
-                case 1: return 12f;
-                default: return 8f;
+                case 0: return 20f;
+                case 1: return 16f;
+                default: return 16f;
             }
         }
 

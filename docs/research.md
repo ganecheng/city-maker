@@ -1179,3 +1179,51 @@ C#）：
     均为地下隧道节点与地表网格节点的二维近邻（非真实几何重叠），无构建失败；
     上轮同类告警为 5 对（Fjords 2 / Tampere 1 / Barrier Island 2）。
 - 收尾：测试 ledger 已清理，游戏与 Steam 已关闭、设置已还原。
+
+## 38. 地图边缘留距默认 800 → 600 m（2026-12-30）
+
+- 用户决定：`edgeMargin` 默认值由 800 m 调整为 **600 m**。
+- `CityMakerConfig.cs`：`CurrentVersion` 4 → **5**，`EdgeMargin` 默认 600；v5 迁移：
+  `version < 5` 且 `edgeMargin == 800`（旧默认）时改为 600，已自定义值保持不变；
+  旧 v2 的 125 经 125→800→600 顺序迁移。`Sanitize` 回退默认同步 600。
+- UI `DEFAULT_CONFIG.edgeMargin` 600；README 配置表与迁移说明同步。
+- 网格影响（定制点间距仍 500/250/125）：`mapHalf=7168`，线范围
+  `±(7168−600)=±6568`，按 125 m 对齐后最外网格线 **±6500**，网格由 101×101 变为
+  **105×105**，最外线距地图边界实际约 668 m（800 m 时为 ±6250，约 918 m）。
+- 实机验证（AllMapK）：
+  - 启动后旧 v4 配置自动迁移为 `version: 5`、`edgeMargin: 600`。
+  - **13/13 地图构建失败 0**，合计 **109937 件全部建成**（账本 110392 条，较 800 m 的
+    104139 件增加 5798 件）；River Valley 10457 件。
+  - 2D 节点近邻告警仍为 3 对（Fjords/Tampere/Barrier Island 各 1，均为地下隧道节点），
+    其余 10 张地图 0 对。
+- 收尾：测试 ledger 已清理（仅保留用户自有账本），游戏与 Steam 已关闭、设置已还原。
+
+## 39. 道路规格提升为 8/6/6 车道（2026-12-30）
+
+- 需求：缓解拥堵，将三级道路提升为 8 / 6 / 6 车道。
+- 预制体确认（实机 `/prefabs/info` + 建造 70 m 测试路段统计运行时车道）：
+  - **XL Road Divided**：8 行驶车道（双向 4+4，另含路侧停车道），宽 40 m，maxSlope 0.2；
+  - **Large Road Divided**：6 行驶车道（3+3），宽 32 m；
+  - **Large Road**：6 行驶车道（3+3），宽 32 m；
+  - 原配置：Small Road 2 车道 / Medium Road 4 车道 / Large Road 6 车道（均双向）。
+- 映射修改（`RequestHandlers.CityPlan.cs`）：
+  - `PrefabOf`：primary → `XL Road Divided`，secondary → `Large Road Divided`，
+    local → `Large Road`；`prefabs` 响应同步。
+  - `RoadHalfWidthOf`：16 / 12 / 8 → **20 / 16 / 16**（用于建筑、障碍、河岸净距和路口净距）。
+- 净距适配：
+  - 隧道坡道/洞口与网格路口净距从 `max(junctionClearance, 半宽×2)` 改为
+    `max(junctionClearance, 本路半宽 + 最大路半宽 20 + 12)`：主路 52 m、次/支路 48 m；
+    `AddTunnelSegmentPieces` 使用同一 plan 级净距。
+  - 地面既有路避让 `SegmentOverlapsExistingRoad` 不再只检查近平行（sin<0.35）路段，
+    改为任意角度全段最小距离（候选段与既有路采样段之间的端点/段间最小距离），
+    阈值 `本路半宽 + 既有路半宽 + 1.5 m`。修复加宽后与既有地图普通路斜向近邻
+    （如 Tampere 既有路距端点 30.7 m，40 m 路需 20+12+1.5=33.5 m）导致的
+    XL/Large Road Divided 地面件 `InvalidShape` / `OverlapExisting`。
+- 实机验证（AllMapM，`edgeMargin=600` 默认配置）：
+  - **13/13 地图构建失败 0**，合计 **109344 件全部建成**（账本 109564 条）；
+    River Valley 10411 件；
+  - 2D 近邻节点告警 6 对（Delta / Fjords / Highlands / River Valley / Archipelago /
+    Barrier Island 各 1，均为加宽后隧道/坡道节点的二维近邻，非构建失败）。
+  - 中途曾出现 5 件 Divided 地面件失败（Tampere、Plains、Archipelago、Barrier Island），
+    由既有路全段净距修复后清零。
+- 收尾：测试 ledger 已清理，游戏与 Steam 已关闭、设置已还原。

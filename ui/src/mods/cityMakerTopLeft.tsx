@@ -49,7 +49,7 @@ const DEFAULT_CONFIG: PlanConfig = {
   avoidBuildings: true,
   allowSteepCorridor: true,
   junctionClearance: 44,
-  edgeMargin: 800,
+  edgeMargin: 600,
   obstacleClearance: 8,
   riverBankClearance: 8,
 };

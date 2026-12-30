@@ -12,7 +12,7 @@ namespace CS2MCP
     /// </summary>
     public sealed class CityMakerConfig
     {
-        public const int CurrentVersion = 4;
+        public const int CurrentVersion = 5;
 
         public int Primary = 500;
         public int Secondary = 250;
@@ -26,7 +26,7 @@ namespace CS2MCP
         public bool AvoidBuildings = true;
         public bool AllowSteepCorridor = true;
         public float JunctionClearance = 44f;
-        public float EdgeMargin = 800f;
+        public float EdgeMargin = 600f;
         public float ObstacleClearance = 8f;
         public float RiverBankClearance = 8f;
 
@@ -82,7 +82,7 @@ namespace CS2MCP
             SampleStep = Clamp(SampleStep, 5f, 100f, 25f);
             BuildingClearance = Clamp(BuildingClearance, 0f, 20f, 2f);
             JunctionClearance = Clamp(JunctionClearance, 0f, 100f, 44f);
-            EdgeMargin = Clamp(EdgeMargin, 0f, 1000f, 800f);
+            EdgeMargin = Clamp(EdgeMargin, 0f, 1000f, 600f);
             ObstacleClearance = Clamp(ObstacleClearance, 0f, 100f, 8f);
             RiverBankClearance = Clamp(RiverBankClearance, 0f, 100f, 8f);
         }
@@ -168,6 +168,10 @@ namespace CS2MCP
                     if (version < 4 && Math.Abs(config.MaxWaterWidth - 300f) < 0.01f)
                     {
                         config.MaxWaterWidth = 400f;
+                    }
+                    if (version < 5 && Math.Abs(config.EdgeMargin - 800f) < 0.01f)
+                    {
+                        config.EdgeMargin = 600f;
                     }
                     config.Save();
                 }
