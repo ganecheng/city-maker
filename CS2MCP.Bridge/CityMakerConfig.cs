@@ -12,23 +12,23 @@ namespace CS2MCP
     /// </summary>
     public sealed class CityMakerConfig
     {
-        public const int CurrentVersion = 5;
+        public const int CurrentVersion = 9;
 
-        public int Primary = 500;
-        public int Secondary = 250;
-        public int Local = 125;
-        public float MaxTerrainSlope = 0.15f;
-        public float WaterDepth = 0.5f;
-        public float MaxWaterWidth = 400f;
-        public float CrossingSpacing = 1000f;
-        public float SampleStep = 25f;
+        public int Primary = 800;
+        public int Secondary = 400;
+        public int Local = 200;
+        public float MaxTerrainSlope = 0.18f;
+        public float WaterDepth = 0.3f;
+        public float MaxWaterWidth = 600f;
+        public float CrossingSpacing = 600f;
+        public float SampleStep = 15f;
         public float BuildingClearance = 2f;
         public bool AvoidBuildings = true;
         public bool AllowSteepCorridor = true;
         public float JunctionClearance = 44f;
         public float EdgeMargin = 600f;
-        public float ObstacleClearance = 8f;
-        public float RiverBankClearance = 8f;
+        public float ObstacleClearance = 20f;
+        public float RiverBankClearance = 12f;
 
         public static string ConfigPath
         {
@@ -71,20 +71,20 @@ namespace CS2MCP
             Local = Math.Max(0, Math.Min(5000, Local));
             if (Primary == 0 && Secondary == 0 && Local == 0)
             {
-                Primary = 500;
-                Secondary = 250;
-                Local = 125;
+                Primary = 800;
+                Secondary = 400;
+                Local = 200;
             }
-            MaxTerrainSlope = Clamp(MaxTerrainSlope, 0.02f, 0.5f, 0.15f);
-            WaterDepth = Math.Max(0.05f, Math.Min(50f, IsFinite(WaterDepth) ? WaterDepth : 0.5f));
-            MaxWaterWidth = Math.Max(20f, Math.Min(2000f, IsFinite(MaxWaterWidth) ? MaxWaterWidth : 400f));
-            CrossingSpacing = Clamp(CrossingSpacing, 100f, 5000f, 1000f);
-            SampleStep = Clamp(SampleStep, 5f, 100f, 25f);
+            MaxTerrainSlope = Clamp(MaxTerrainSlope, 0.02f, 0.5f, 0.18f);
+            WaterDepth = Math.Max(0.05f, Math.Min(50f, IsFinite(WaterDepth) ? WaterDepth : 0.3f));
+            MaxWaterWidth = Math.Max(20f, Math.Min(2000f, IsFinite(MaxWaterWidth) ? MaxWaterWidth : 600f));
+            CrossingSpacing = Clamp(CrossingSpacing, 100f, 5000f, 600f);
+            SampleStep = Clamp(SampleStep, 5f, 100f, 15f);
             BuildingClearance = Clamp(BuildingClearance, 0f, 20f, 2f);
             JunctionClearance = Clamp(JunctionClearance, 0f, 100f, 44f);
             EdgeMargin = Clamp(EdgeMargin, 0f, 1000f, 600f);
-            ObstacleClearance = Clamp(ObstacleClearance, 0f, 100f, 8f);
-            RiverBankClearance = Clamp(RiverBankClearance, 0f, 100f, 8f);
+            ObstacleClearance = Clamp(ObstacleClearance, 0f, 100f, 20f);
+            RiverBankClearance = Clamp(RiverBankClearance, 0f, 100f, 12f);
         }
 
         public JObject ToJObject()
@@ -172,6 +172,56 @@ namespace CS2MCP
                     if (version < 5 && Math.Abs(config.EdgeMargin - 800f) < 0.01f)
                     {
                         config.EdgeMargin = 600f;
+                    }
+                    if (version < 6 && config.Primary == 500 && config.Secondary == 250 && config.Local == 125)
+                    {
+                        config.Primary = 1000;
+                        config.Secondary = 500;
+                        config.Local = 250;
+                    }
+                    if (version < 7)
+                    {
+                        if (config.Primary == 1000 && config.Secondary == 500 && config.Local == 250)
+                        {
+                            config.Primary = 800;
+                            config.Secondary = 400;
+                            config.Local = 200;
+                        }
+                        if (Math.Abs(config.ObstacleClearance - 8f) < 0.01f)
+                        {
+                            config.ObstacleClearance = 20f;
+                        }
+                        if (Math.Abs(config.RiverBankClearance - 8f) < 0.01f)
+                        {
+                            config.RiverBankClearance = 20f;
+                        }
+                    }
+                    if (version < 8 && Math.Abs(config.CrossingSpacing - 1000f) < 0.01f)
+                    {
+                        config.CrossingSpacing = 600f;
+                    }
+                    if (version < 9)
+                    {
+                        if (Math.Abs(config.MaxWaterWidth - 400f) < 0.01f)
+                        {
+                            config.MaxWaterWidth = 600f;
+                        }
+                        if (Math.Abs(config.WaterDepth - 0.5f) < 0.01f)
+                        {
+                            config.WaterDepth = 0.3f;
+                        }
+                        if (Math.Abs(config.MaxTerrainSlope - 0.15f) < 0.01f)
+                        {
+                            config.MaxTerrainSlope = 0.18f;
+                        }
+                        if (Math.Abs(config.SampleStep - 25f) < 0.01f)
+                        {
+                            config.SampleStep = 15f;
+                        }
+                        if (Math.Abs(config.RiverBankClearance - 20f) < 0.01f)
+                        {
+                            config.RiverBankClearance = 12f;
+                        }
                     }
                     config.Save();
                 }

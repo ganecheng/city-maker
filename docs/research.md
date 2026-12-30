@@ -1227,3 +1227,91 @@ C#）：
   - 中途曾出现 5 件 Divided 地面件失败（Tampere、Plains、Archipelago、Barrier Island），
     由既有路全段净距修复后清零。
 - 收尾：测试 ledger 已清理，游戏与 Steam 已关闭、设置已还原。
+
+## 40. 网格间距放大：1000/500/250 m（2026-12-30）
+
+- 背景：道路升级为 8/6/6 车道（宽 40/32/32 m）后，原默认网格 500/250/125 m 下支路
+  中心距 125 m、32 m 路宽使路缘间仅约 93 m（原 Small Road 16 m 时为 109 m），且支路
+  占道路面积比例由 12.8% 翻倍到 25.6%，围合街区过小、建房面积浪费。
+- 决策：三级网格默认间距整体放大一倍：**primary 1000 / secondary 500 / local 250 m**
+  （原 500/250/125）。支路路宽 32/250 = 12.8% 恢复到升级前的道路占地比例；相邻支路
+  路缘净宽由 93 m 增至 218 m，围合街区面积约 4 倍；主/次路道路占地比例进一步下降
+  （40/1000=4%，32/500=6.4%）。
+- 配置（`CityMakerConfig.cs`）：`CurrentVersion` 5 → **6**；默认 Primary/Secondary/Local
+  1000/500/250；`Sanitize` 全 0 回退默认同步；v6 迁移：`version < 6` 且三者恰为旧默认
+  500/250/125 时改为 1000/500/250，自定义值保留。UI `DEFAULT_CONFIG` 同步。
+- 网格：edgeMargin=600 时线范围仍 ±6500，按 250 m 对齐后为 **53×53** 网格（原 105×105）。
+- 实机验证（AllMapN）：
+  - 启动后旧 v5 配置（500/250/125）自动迁移为 v6（1000/500/250）；
+  - **13/13 地图构建失败 0**，合计 **25998 件全部建成**（账本 49570 条）；River Valley
+    2504 件；
+  - 2D 近邻节点告警 13 对（Sunshine1/Delta1/Fjords1/Tampere1/Highlands1/Plains4/
+    Archipelago2/Barrier2，均为加宽后隧道/坡道节点的二维近邻，无构建失败）。
+- 收尾：测试 ledger 已清理，游戏与 Steam 已关闭、设置已还原。
+
+## 41. 间距回调为 800/400/200 m 与障碍/河岸净距 20 m（2026-12-30）
+
+- 用户反馈：1000/500/250 间距又偏大，再小一点；道路离高速公路和河流需要更远。
+- 网格间距（`CityMakerConfig.cs`，`CurrentVersion` 6 → **7**）：
+  - 默认 **primary 800 / secondary 400 / local 200 m**（原 1000/500/250）；
+  - v7 迁移：`version < 7` 且恰为旧默认 1000/500/250 时改为 800/400/200，
+    自定义值保留；`Sanitize` 全 0 回退默认同步；UI `DEFAULT_CONFIG` 同步。
+  - `edgeMargin=600` 下线范围 ±6568 按 200 m 对齐后最外线 ±6400（距地图边约 768 m），
+    网格 **65×65**；支路中心距 200 m、32 m 路宽下围合净宽约 168 m、道路占地 16%
+    （介于 125 m 时的 93 m 与 250 m 时的 218 m 之间）。
+- 净距默认值（`CityMakerConfig.cs`）：
+  - `ObstacleClearance` 8 → **20 m**（高速/铁路/输电线的额外横向净距）；
+  - `RiverBankClearance` 8 → **20 m**（河岸/水岸额外净距）；
+  - v7 迁移仅把旧默认 8 升为 20，自定义值保留；UI 默认值同步。
+  - 跨障碍/跨河的网格边仍按 `HasObstacle`/`HasRiver` 作为隧道候选，不受净距阻断；
+    仅其附近平行/邻近的地面道路被 `ObstacleBlocked` / `WaterBankBlocked` 避让。
+- 实机验证（AllMapO，默认配置）：
+  - 启动后 v6 配置自动迁移为 v7，`primary/secondary/local=800/400/200`、
+    `obstacleClearance=riverBankClearance=20`；
+  - **13/13 地图构建失败 0**，合计 **39609 件全部建成**（账本 39841 条）；
+  - 2D 近邻节点告警 15 对（Delta1 / Fjords2 / Tampere4 / Highlands2 / River Valley1 /
+    Lakeland1 / Plains4，均为加宽后隧道/坡道节点的二维近邻，无构建失败）。
+- 收尾：测试 ledger 清理，游戏/Steam 关闭、设置还原。
+
+## 42. crossingSpacing 默认 1000 → 600 m（2026-12-30）
+
+- 用户要求：把 `crossingSpacing` 调小（例如 600，最小间距随之变为 360 m），以增加隧道下穿密度。
+- 配置（`CityMakerConfig.cs`，`CurrentVersion` 7 → **8**）：
+  - `CrossingSpacing` 默认 1000 → **600 m**；`Sanitize` 兜底默认同步 600；
+  - v8 迁移：`version < 8` 且 `crossingSpacing ≈ 1000`（旧默认）时改为 600，已自定义值保留；
+  - UI `DEFAULT_CONFIG.crossingSpacing` 同步 600。
+- 规则影响：每个连续障碍/河流走廊沿轴每 600 m 分箱选 1 个穿越点；同走廊相邻选中点
+  最小间距 `minSelectedGap = 0.6 × crossingSpacing = 360 m`。在 200 m 网格下，沿障碍走廊
+  约每 1.5–3 条网格线就有一个隧道口（仍优先主路、再按箱中心距离选取）。
+- 实机验证（AllMapP，其余默认：800/400/200 间距、障碍/河岸 20 m）：
+  - 启动后旧 v7 配置自动迁移为 v8、`crossingSpacing=600`；
+  - **13/13 地图构建失败 0**，合计 **40091 件全部建成**（较 1000 m 的 39609 件 +482，
+    来自新增的下穿走廊件；账本 40412 条）；
+  - 2D 近邻节点告警 9 对（Delta2 / Tampere3 / Highlands1 / River Valley2 / Plains1，
+    均为加宽后隧道/坡道节点的二维近邻，无构建失败）。
+- 收尾：测试 ledger 已清理，游戏/Steam 已关闭、设置已还原。
+
+## 43. 河流/坡度默认参数调整（v9）与设置脚本修复（2026-12-30）
+
+- 用户指定新默认：`maxWaterWidth` 400 → **600 m**、`waterDepth` 0.5 → **0.3 m**、
+  `maxTerrainSlope` 0.15 → **0.18**、`sampleStep` 25 → **15 m**、
+  `riverBankClearance` 20 → **12 m**。
+- 配置（`CityMakerConfig.cs`，`CurrentVersion` 8 → **9**）：默认值与 `Sanitize` 兜底同步；
+  v9 迁移仅在值等于旧默认时升级（已自定义值保留）；UI `DEFAULT_CONFIG` 同步。
+- 实机验证（AllMapQ，其余默认：800/400/200 间距、8/6/6 车道、`crossingSpacing=600`、
+  `obstacleClearance=20`）：
+  - 启动后旧 v8 配置自动迁移为 v9 五项新值；
+  - **13/13 地图构建失败 0**，合计 **42972 件全部建成**（较 v8 的 40091 件 +2881，
+    来自更宽的河流/更浅水深/更陡地形带来的更多穿越与隧道件；账本 43326 条）；
+    River Valley 4457 件；
+  - 2D 近邻节点告警 11 对（Delta3 / Tampere3 / River Valley2 / Plains3，均为加宽后
+    隧道/坡道节点的二维近邻，无构建失败）。
+- `scripts/launch-game.ps1` 修复：`Apply-DevProfile` 原用
+  `'"resolution":\s*\{[^}]*\}'` 整体替换 `resolution` 块，但 CS2 的 `resolution` 内
+  嵌套 `refreshRate { ... }`，`[^}]*` 只匹配到内层 `}`，替换后多出 `}` 并把
+  `displayMode` 等挤出对象，导致游戏报 `COCParserUnexpectedEndException: Unexpected end
+  of input at 151:0 from 145:6`（GUID 3d823d0b4fa8ce43a78024c22727caa3 = Settings.coc）。
+  改为只原地替换 `"width"` / `"height"` 标量值，保留嵌套结构。已用
+  `.qwen/dev-run/settings-backup` 还原原始 `Settings.coc`（152 行、2560x1440），修复后
+  以 1600x900 dev 配置重启，`Settings.coc` 结构完整且 `Player.log` 无解析错误。
+- 收尾：测试 ledger 已清理，游戏/Steam 已关闭、设置已还原。

@@ -3,16 +3,16 @@
 Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到高速公路、铁路、输电线、
 河流时自动下穿隧道，并自动连接路口。
 
-当前状态：Phase 0–4 收尾完成；全部 13 张内置地图实跑合计 109344 件道路全部成功、0 失败。
+当前状态：Phase 0–4 收尾完成；全部 13 张内置地图实跑合计 42972 件道路全部成功、0 失败。
 
 ## 功能
 
-- **全图分级路网**：主路 500 m（XL Road Divided，8 车道，40 m 宽）、次路 250 m
-  （Large Road Divided，6 车道，32 m 宽）、支路 125 m（Large Road，6 车道，32 m 宽）全覆盖。
+- **全图分级路网**：主路 800 m（XL Road Divided，8 车道，40 m 宽）、次路 400 m
+  （Large Road Divided，6 车道，32 m 宽）、支路 200 m（Large Road，6 车道，32 m 宽）全覆盖。
 - **障碍自动下穿**：遇到高速公路、铁路、输电线、河流时，优先用隧道下穿；大水域、
   陡坡、建筑区域自动避让。
 - **自动路口**：网格道路在路口自动连接；启用无限资金与全地图/全里程碑/全预制体解锁。
-- **安全留距**：坡道端点与隧道洞口距网格路口按路宽取 `max(44, 本路半宽 + 最大路半宽 20 + 12)`（主路 52 m、次/支路 48 m），障碍/河岸净距 8 m，地图边缘留距 600 m，避免路肩重叠与物体重叠。
+- **安全留距**：坡道端点与隧道洞口距网格路口按路宽取 `max(44, 本路半宽 + 最大路半宽 20 + 12)`（主路 52 m、次/支路 48 m），高速/铁路/输电线额外净距与河岸净距均 20 m，地图边缘留距 600 m，避免路肩重叠与物体重叠。
 - **自动暂停**：生成期间暂停模拟，结束后恢复原速度。
 - **CM 面板**：左上角 CM 按钮打开面板，显示阶段、进度、规划统计、受阻统计、隧道失败
   摘要与失败原因；提供“开始生成 / 停止”与参数设置。
@@ -74,24 +74,30 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 - 面板保存会写回 `config.json`；直接编辑该文件后约 1 秒内面板会自动重新读取（规划时也会读取）。
 - `/plan/city` 的查询参数（如 `maxTerrainSlope=0.16`）会覆盖本次调用的配置值。
 - 参数会做范围校验；未知字段会被忽略。
-- 配置当前为 v5：旧版 `config.json` 会自动迁移（v1 开启 `allowSteepCorridor`；v2 的默认
+- 配置当前为 v9：旧版 `config.json` 会自动迁移（v1 开启 `allowSteepCorridor`；v2 的默认
   `maxWaterWidth=180` / `edgeMargin=125` 升为 `300` / `800`；v3 的默认 `maxWaterWidth=300`
-  升为 `400`；v4 的默认 `edgeMargin=800` 降为 `600`，已自定义的值保持不变）。
+  升为 `400`；v4 的默认 `edgeMargin=800` 降为 `600`；v5 的默认
+  `primary/secondary/local=500/250/125` 升为 `1000/500/250`；v6 的默认
+  `primary/secondary/local=1000/500/250` 降为 `800/400/200`，默认
+  `obstacleClearance` / `riverBankClearance=8` 升为 `20`；v7 的默认
+  `crossingSpacing=1000` 降为 `600`；v8 的默认 `maxWaterWidth=400`、`waterDepth=0.5`、
+  `maxTerrainSlope=0.15`、`sampleStep=25`、`riverBankClearance=20` 调整为
+  `600` / `0.3` / `0.18` / `15` / `12`，已自定义的值保持不变）。
 
 | 字段 | 默认值 | 说明 |
 | --- | ---: | --- |
-| `primary` | 500 | 主路间距（m），对应 XL Road Divided（8 车道，40 m 宽） |
-| `secondary` | 250 | 次路间距（m），对应 Large Road Divided（6 车道，32 m 宽） |
-| `local` | 125 | 支路间距（m），对应 Large Road（6 车道，32 m 宽） |
-| `maxTerrainSlope` | 0.15 | 最大地形坡度（道路 prefab 上限为 0.2） |
+| `primary` | 800 | 主路间距（m），对应 XL Road Divided（8 车道，40 m 宽） |
+| `secondary` | 400 | 次路间距（m），对应 Large Road Divided（6 车道，32 m 宽） |
+| `local` | 200 | 支路间距（m），对应 Large Road（6 车道，32 m 宽） |
+| `maxTerrainSlope` | 0.18 | 最大地形坡度（道路 prefab 上限为 0.2） |
 | `junctionClearance` | 44 | 隧道坡道/洞口与网格路口的最小基础距离（m）；实际取 `max(此值, 本路半宽 + 最大路半宽 20 + 12)`，即主路 52、次/支路 48 |
-| `edgeMargin` | 600 | 地图边缘内缩留距（m）；默认网格最外线约 ±6500（距地图边界 ±7168 实际约 668 m） |
-| `obstacleClearance` | 8 | 道路与高速/铁路/输电线的额外净距（m） |
-| `riverBankClearance` | 8 | 道路与河岸/水岸的额外净距（m） |
-| `crossingSpacing` | 1000 | 同一障碍走廊内下穿点的期望间隔（m） |
-| `maxWaterWidth` | 400 | 可作为河流下穿的最大水域宽度（m）；河流还要求主轴长度 ≥ 270 m（内部常量） |
-| `waterDepth` | 0.5 | 判定水域的最小水深（m） |
-| `sampleStep` | 25 | 水上/地形采样步长（m） |
+| `edgeMargin` | 600 | 地图边缘内缩留距（m）；默认网格最外线约 ±6400（距地图边界 ±7168 实际约 768 m） |
+| `obstacleClearance` | 20 | 道路与高速/铁路/输电线的额外净距（m） |
+| `riverBankClearance` | 12 | 道路与河岸/水岸的额外净距（m） |
+| `crossingSpacing` | 600 | 同一障碍走廊内下穿点的期望间隔（m）；相邻选中穿越点最小间距为 0.6×此值 = 360 m |
+| `maxWaterWidth` | 600 | 可作为河流下穿的最大水域宽度（m）；河流还要求主轴长度 ≥ 270 m（内部常量） |
+| `waterDepth` | 0.3 | 判定水域的最小水深（m） |
+| `sampleStep` | 15 | 水上/地形采样步长（m） |
 | `buildingClearance` | 2 | 道路与建筑的额外净距（m） |
 | `avoidBuildings` | true | 是否避让建筑/设施 |
 | `allowSteepCorridor` | true | 是否允许隧道走廊跨度包含陡坡；默认开启以支持河谷等陡坡旁的河流/障碍下穿，会增加坡道冲突删边 |
@@ -106,9 +112,11 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 - 坡道附近冲突的垂直道路会被删除，可能产生少量断头路；`allowSteepCorridor=true` 时更明显。
 - 不支持自动跨线桥；隧道优先，桥梁不在自动生成范围内。
 - 生成结果基于当前城市地形/既有网络；读取旧存档或游戏版本升级后可能不同。
-- 已在全部 13 张内置地图上验证构建（8/6/6 车道）：合计 109344 件，0 失败；2D 近邻节点
-  告警 6 对（加宽后隧道/坡道节点的二维近邻，非构建失败）；车辆通行验证在 River Valley
-  用一条公交线完成（通过隧道与普通路口，无死锁），未做全地图长时间交通仿真。
+- 已在全部 13 张内置地图上验证构建（8/6/6 车道、800/400/200 间距、`maxWaterWidth=600`、
+  `waterDepth=0.3`、`maxTerrainSlope=0.18`、`sampleStep=15`、`riverBankClearance=12`、
+  `crossingSpacing=600`）：合计 42972 件，0 失败；2D 近邻节点告警 11 对（加宽后隧道/坡道
+  节点的二维近邻，非构建失败）；车辆通行验证在 River Valley 用一条公交线完成（通过隧道
+  与普通路口，无死锁），未做全地图长时间交通仿真。
 - 模组基于 Cities: Skylines II 1.7.0f1 与环境接口；游戏更新后可能需要适配。
 
 ## 目录结构

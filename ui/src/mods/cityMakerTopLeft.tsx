@@ -37,21 +37,21 @@ interface PlanConfig {
 }
 
 const DEFAULT_CONFIG: PlanConfig = {
-  primary: 500,
-  secondary: 250,
-  local: 125,
-  maxTerrainSlope: 0.15,
-  waterDepth: 0.5,
-  maxWaterWidth: 400,
-  crossingSpacing: 1000,
-  sampleStep: 25,
+  primary: 800,
+  secondary: 400,
+  local: 200,
+  maxTerrainSlope: 0.18,
+  waterDepth: 0.3,
+  maxWaterWidth: 600,
+  crossingSpacing: 600,
+  sampleStep: 15,
   buildingClearance: 2,
   avoidBuildings: true,
   allowSteepCorridor: true,
   junctionClearance: 44,
   edgeMargin: 600,
-  obstacleClearance: 8,
-  riverBankClearance: 8,
+  obstacleClearance: 20,
+  riverBankClearance: 12,
 };
 
 type NumericConfigKey = Exclude<keyof PlanConfig, "avoidBuildings" | "allowSteepCorridor">;

@@ -101,8 +101,10 @@ function Apply-DevProfile([int]$width, [int]$height) {
         } else {
             $t = $t -replace '(?s)(Gameplay Settings\s*\{\s*)', ('${1}"edgeScrolling": false,' + "`n    ")
         }
-        $res = '"resolution": {' + "`n" + (' ' * 8) + '"width": ' + $width + ',' + "`n" + (' ' * 8) + '"height": ' + $height + "`n" + (' ' * 4) + '}'
-        $t = $t -replace '"resolution":\s*\{[^}]*\}', $res
+        # resolution contains a nested refreshRate object; edit the scalar fields
+        # in place instead of replacing the whole block with a non-nested regex.
+        $t = $t -replace '("width"\s*:\s*)\d+', ('${1}' + $width)
+        $t = $t -replace '("height"\s*:\s*)\d+', ('${1}' + $height)
         Write-NoBom $sc $t
     }
     Write-Host ("dev profile: {0}x{1} window, edge scrolling off, vsync off, clouds/LOD cross-fade/DOF/motion blur/dynamic resolution off" -f $width, $height)
