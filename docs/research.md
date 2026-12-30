@@ -961,3 +961,27 @@ C#）：
 - 收尾：测试 ledger 已全部删除（AllMap*/TestDelta4）；游戏与 Steam 已关闭、设置已还原；
   未提交改动 `RequestHandlers.CityPlan.cs`、`RequestHandlers.Tunnel.cs`、
   `docs/research.md`、`docs/roadmap.md`。
+
+## 31. 决策收口与 B3 面板最小完善（2026-12-30）
+
+- 用户决策：2A（既有普通路保持整边避让，不恢复接入）、3A（面板最小完善）、
+  5A（隧道策略保持保守，`allowSteepCorridor=false`）、6A（冻结当前默认参数：
+  `maxTerrainSlope=0.15`、`junctionClearance=44`、`edgeMargin=125`、`obstacleClearance=8`、
+  `riverBankClearance=8`）。其余项（提交/B6/P2/B4 加严/上游回馈）未选择，本次不动。
+- 路线图 A3 同步改写：既有普通路不再切分平交接入，改为整边避让（与 §30 一致）。
+- B3（3A 最小完善）实现：
+  - `CityMakerBuildSystem`：`BuildJobFromPlan` 解析 `/plan/city` 的 `counts`、
+    `tunnelPlanTotal/Failures`、`tunnelFailuresByBlocker` 及按 group 统计的地面/隧道件数，
+    存入 `m_PlanInfo`；`StatusJson` 新增 `stage`（planning/batch/fallback/build/done 等）与
+    `plan`（`groundPieces`、`tunnelPieces`、各 `blocked*`、`steep`、`bigWater`、
+    `tunnelPlanTotal/Failures`、`tunnelFailuresByBlocker`）。
+  - UI 面板：状态行优先显示阶段标签（规划中/批量提交中/原生回退中/建设中…）；新增规划信息块
+    （地面件数、隧道件数、受阻统计、隧道方案失败与 blocker 摘要）；保留原失败前 3 条列表。
+- 验证：新档 `B3Test1`（River Valley）全图生成，`/citymaker/status` 返回：
+  `stage` 由 `batch`→`done`；`plan.groundPieces=11037, tunnelPieces=178,
+  surface=11037, tunnelCorridor=160, tunnelConflictBreak=141, blockedObstacle=249,
+  blockedObstacleNearby=180, blockedBuilding=23, blockedExistingRoad=15,
+  bigWater=1011, steep=12485, tunnelPlanTotal=18, tunnelPlanFailures=26,
+  tunnelFailuresByBlocker={steep:26}`；最终 **11215 件成功 / 失败 0**，账本 11255。
+  C# 与 UI webpack 构建通过。
+- 收尾：测试 ledger `B3Test1` 已删除；游戏与 Steam 已关闭、设置已还原。

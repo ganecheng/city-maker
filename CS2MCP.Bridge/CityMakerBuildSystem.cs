@@ -44,6 +44,7 @@ namespace CS2MCP
 
         private string m_State = "idle";
         private string m_Message = "空闲";
+        private JObject m_PlanInfo = new JObject();
         private int m_LastProcessed;
         private int m_LastTotal;
         private int m_LastBuilt;
@@ -84,6 +85,7 @@ namespace CS2MCP
             m_PausedByUs = false;
             m_State = "idle";
             m_Message = "空闲";
+            m_PlanInfo = new JObject();
             m_LastProcessed = 0;
             m_LastTotal = 0;
             m_LastBuilt = 0;
@@ -393,6 +395,9 @@ namespace CS2MCP
                 return false;
             }
             m_Handlers = handlers;
+            m_State = "planning";
+            m_Message = "正在规划全图路网…";
+            m_PlanInfo = new JObject();
             GridJob job = BuildJobFromPlan(query, out error);
             if (job == null)
             {
@@ -461,6 +466,45 @@ namespace CS2MCP
                 error = "规划没有返回 pieces（缺少 pieces=true？）";
                 return null;
             }
+            JObject counts = root["counts"] as JObject ?? new JObject();
+            JObject blockers = root["tunnelFailuresByBlocker"] as JObject ?? new JObject();
+            int groundPieces = 0;
+            int tunnelPieces = 0;
+            foreach (JToken token in pieceArray)
+            {
+                if (!(token is JObject pieceObject))
+                {
+                    continue;
+                }
+                string group = pieceObject.Value<string>("group") ?? "";
+                if (group.StartsWith("tunnel:", StringComparison.Ordinal))
+                {
+                    tunnelPieces++;
+                }
+                else
+                {
+                    groundPieces++;
+                }
+            }
+            m_PlanInfo = new JObject
+            {
+                ["groundPieces"] = groundPieces,
+                ["tunnelPieces"] = tunnelPieces,
+                ["surface"] = IntOf(counts, "surface"),
+                ["tunnelCorridor"] = IntOf(counts, "tunnelCorridor"),
+                ["tunnelConflictBreak"] = IntOf(counts, "tunnelConflictBreak"),
+                ["blockedObstacle"] = IntOf(counts, "blockedObstacle"),
+                ["blockedObstacleNearby"] = IntOf(counts, "blockedObstacleNearby"),
+                ["blockedBuilding"] = IntOf(counts, "blockedBuilding"),
+                ["blockedExistingRoad"] = IntOf(counts, "blockedExistingRoad"),
+                ["blockedWaterBank"] = IntOf(counts, "blockedWaterBank"),
+                ["blockedRiver"] = IntOf(counts, "blockedRiver"),
+                ["bigWater"] = IntOf(counts, "bigWater"),
+                ["steep"] = IntOf(counts, "steep"),
+                ["tunnelPlanTotal"] = root.Value<int?>("tunnelPlanTotal") ?? 0,
+                ["tunnelPlanFailures"] = root.Value<int?>("tunnelPlanFailures") ?? 0,
+                ["tunnelFailuresByBlocker"] = blockers.DeepClone(),
+            };
             var job = new GridJob
             {
                 State = "queued",
@@ -500,6 +544,12 @@ namespace CS2MCP
         {
             JToken token = obj[key];
             return token != null && token.Type != JTokenType.Null ? token.Value<float>() : 0f;
+        }
+
+        private static int IntOf(JObject obj, string key)
+        {
+            JToken token = obj[key];
+            return token != null && token.Type != JTokenType.Null ? token.Value<int>() : 0;
         }
 
         private static string Truncate(string text, int max)
@@ -698,10 +748,17 @@ namespace CS2MCP
                 built = m_Job.Count("ok");
                 failed = m_Job.Count("failed");
             }
+            string stage = state;
+            if (state == "running")
+            {
+                stage = BatchActive ? "batch" : (m_FallbackOverBatch ? "fallback" : "build");
+            }
             var obj = new JObject
             {
                 ["state"] = state,
+                ["stage"] = stage,
                 ["message"] = m_Message ?? "",
+                ["plan"] = m_PlanInfo,
                 ["processed"] = processed,
                 ["total"] = total,
                 ["built"] = built,
