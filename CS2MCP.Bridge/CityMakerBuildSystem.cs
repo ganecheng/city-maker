@@ -46,6 +46,8 @@ namespace CS2MCP
         private readonly HashSet<Entity> m_LedgerSet = new HashSet<Entity>();
         private string m_LedgerCity;
         private JArray m_Failures = new JArray();
+        private JArray m_DemolishedRoads = new JArray();
+        private JObject m_PendingDemolitionRecord;
 
         private string m_State = "idle";
         private string m_Message = "空闲";
@@ -92,6 +94,8 @@ namespace CS2MCP
             m_LedgerSet.Clear();
             m_LedgerCity = null;
             m_Failures = new JArray();
+            m_DemolishedRoads = new JArray();
+            m_PendingDemolitionRecord = null;
             m_PausedByUs = false;
             m_State = "idle";
             m_Message = "空闲";
@@ -220,6 +224,7 @@ namespace CS2MCP
             m_LedgerCity = cityName;
             m_Ledger.Clear();
             m_LedgerSet.Clear();
+            m_DemolishedRoads = new JArray();
             string path = GetLedgerPath(cityName);
             if (!File.Exists(path))
             {
@@ -228,9 +233,14 @@ namespace CS2MCP
             try
             {
                 JObject root = JObject.Parse(File.ReadAllText(path));
+                m_DemolishedRoads = root["demolished"] as JArray ?? new JArray();
                 JArray roads = root["roads"] as JArray;
                 if (roads == null || roads.Count == 0)
                 {
+                    if (m_DemolishedRoads.Count > 0)
+                    {
+                        Mod.Log.Info($"city-maker ledger loaded for '{cityName}': 0 roads, {m_DemolishedRoads.Count} demolished");
+                    }
                     return;
                 }
                 var byFingerprint = new Dictionary<string, Entity>();
@@ -323,6 +333,7 @@ namespace CS2MCP
                     });
                 }
                 root["roads"] = roads;
+                root["demolished"] = m_DemolishedRoads;
                 string path = GetLedgerPath(m_LedgerCity);
                 string directory = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(directory))
@@ -386,9 +397,17 @@ namespace CS2MCP
             }
             if (m_DemolitionJob != null)
             {
+                if (m_DemolitionRequest != null
+                    && m_DemolitionRequest.IsCompleted
+                    && m_DemolitionRequest.Result != null
+                    && m_DemolitionRequest.Result.Status == 200)
+                {
+                    RecordDemolishedRoad(m_PendingDemolitionRecord);
+                }
                 m_DemolitionJob = null;
                 m_PendingDemolitions = null;
                 m_DemolitionRequest = null;
+                m_PendingDemolitionRecord = null;
                 m_DemolitionIndex = 0;
                 m_State = "cancelled";
                 m_Message = "已停止";
@@ -745,6 +764,46 @@ namespace CS2MCP
             }
         }
 
+        private JObject BuildDemolitionRecord(Entity target, string prefab)
+        {
+            float x1 = 0f;
+            float z1 = 0f;
+            float x2 = 0f;
+            float z2 = 0f;
+            if (EntityManager.HasComponent<Curve>(target))
+            {
+                Bezier4x3 bezier = EntityManager.GetComponentData<Curve>(target).m_Bezier;
+                x1 = bezier.a.x;
+                z1 = bezier.a.z;
+                x2 = bezier.d.x;
+                z2 = bezier.d.z;
+            }
+            return new JObject
+            {
+                ["prefab"] = prefab ?? "",
+                ["index"] = target.Index,
+                ["version"] = target.Version,
+                ["x1"] = System.Math.Round(x1, 2),
+                ["z1"] = System.Math.Round(z1, 2),
+                ["x2"] = System.Math.Round(x2, 2),
+                ["z2"] = System.Math.Round(z2, 2),
+            };
+        }
+
+        private void RecordDemolishedRoad(JObject record)
+        {
+            if (record == null)
+            {
+                return;
+            }
+            m_DemolishedRoads.Add(record);
+            SaveLedger();
+            Mod.Log.Info(
+                $"city-maker recorded demolished road: {record.Value<string>("prefab")} " +
+                $"({record.Value<float>("x1"):F1},{record.Value<float>("z1"):F1})->" +
+                $"({record.Value<float>("x2"):F1},{record.Value<float>("z2"):F1})");
+        }
+
         private void StepDemolitions()
         {
             if (m_DemolitionRequest != null)
@@ -756,17 +815,23 @@ namespace CS2MCP
                     {
                         Mod.Log.Warn("city-maker demolition request timed out");
                         m_DemolitionRequest = null;
+                        m_PendingDemolitionRecord = null;
                         m_DemolitionWaitFrames = 0;
                         m_DemolitionIndex++;
                     }
                     return;
                 }
                 BridgeResponse response = m_DemolitionRequest.Result;
-                if (response != null && response.Status != 200)
+                if (response != null && response.Status == 200)
+                {
+                    RecordDemolishedRoad(m_PendingDemolitionRecord);
+                }
+                else if (response != null)
                 {
                     Mod.Log.Warn($"city-maker demolition request failed: status={response.Status}");
                 }
                 m_DemolitionRequest = null;
+                m_PendingDemolitionRecord = null;
                 m_DemolitionWaitFrames = 0;
                 m_DemolitionIndex++;
             }
@@ -796,11 +861,13 @@ namespace CS2MCP
                 {
                     return;
                 }
+                JObject record = BuildDemolitionRecord(target, prefab);
                 var request = new BridgeRequest { Method = "POST", Path = "/build/demolish" };
                 if (!tool.TryQueueDemolish(target, prefab, request))
                 {
                     return;
                 }
+                m_PendingDemolitionRecord = record;
                 m_DemolitionRequest = request;
                 m_DemolitionWaitFrames = 0;
                 m_Message = $"拆除挡路道路 {m_DemolitionIndex + 1}/{total}…";
@@ -921,6 +988,7 @@ namespace CS2MCP
                 ["built"] = built,
                 ["failed"] = failed,
                 ["ledger"] = m_Ledger.Count,
+                ["demolished"] = m_DemolishedRoads.Count,
                 ["failures"] = m_Failures,
             };
             return obj.ToString(Newtonsoft.Json.Formatting.None);

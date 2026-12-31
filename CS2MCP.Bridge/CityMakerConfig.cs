@@ -66,9 +66,9 @@ namespace CS2MCP
 
         public void Sanitize()
         {
-            Primary = Math.Max(0, Math.Min(5000, Primary));
-            Secondary = Math.Max(0, Math.Min(5000, Secondary));
-            Local = Math.Max(0, Math.Min(5000, Local));
+            Primary = Primary <= 0 ? 0 : Math.Max(200, Math.Min(5000, Primary));
+            Secondary = Secondary <= 0 ? 0 : Math.Max(200, Math.Min(5000, Secondary));
+            Local = Local <= 0 ? 0 : Math.Max(200, Math.Min(5000, Local));
             if (Primary == 0 && Secondary == 0 && Local == 0)
             {
                 Primary = 800;
@@ -110,7 +110,7 @@ namespace CS2MCP
             };
         }
 
-        public void Apply(JObject source)
+        public void Apply(JObject source, bool sanitize = true)
         {
             if (source == null)
             {
@@ -131,7 +131,10 @@ namespace CS2MCP
             EdgeMargin = ReadFloat(source, "edgeMargin", EdgeMargin);
             ObstacleClearance = ReadFloat(source, "obstacleClearance", ObstacleClearance);
             RiverBankClearance = ReadFloat(source, "riverBankClearance", RiverBankClearance);
-            Sanitize();
+            if (sanitize)
+            {
+                Sanitize();
+            }
         }
 
         public static CityMakerConfig Load()
@@ -147,7 +150,10 @@ namespace CS2MCP
                 }
                 JObject parsed = JObject.Parse(File.ReadAllText(path));
                 int version = ReadInt(parsed, "version", 0);
-                config.Apply(parsed);
+                // Run migrations against the raw values first; sanitizing before
+                // migration would clamp legacy defaults (e.g. local=125) and
+                // prevent the version < 6/7 default-upgrade checks from matching.
+                config.Apply(parsed, false);
                 if (version < CurrentVersion)
                 {
                     if (version < 2)
@@ -234,6 +240,10 @@ namespace CS2MCP
                             config.RiverBankClearance = 8f;
                         }
                     }
+                }
+                config.Sanitize();
+                if (version < CurrentVersion)
+                {
                     config.Save();
                 }
             }

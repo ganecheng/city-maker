@@ -1457,3 +1457,32 @@ C#）：
 - 实机验证（UITest8，Plains）：CM 按钮与左上角原生信息图标同为圆角方形的浅蓝色图标
   按钮，`CM` 白色加粗文字居中；点击后 city-maker 面板正常打开；测试数据已清理，
   游戏/Steam 已关闭、设置已还原。
+
+## 49. P0 边界加固：网格密度上限、请求过期/队列上限、拆除记录（2026-12-31）
+
+- **规划网格密度上限**（`RequestHandlers.CityPlan.cs`）：
+  - 非零间距下限统一为 `primary/secondary/local ≥ 200 m`（0 仍表示关闭该级）；
+    `CityMakerConfig.Sanitize`、`/plan/city` 查询参数与 Options 滑条最小值同步。
+  - 硬上限：单轴最多 **100 条线**、最多 **15000 条边**、最多 **30000 个零件**；
+    超限在分配前返回 HTTP 400（`grid too dense: ...; increase spacing or edgeMargin`），
+    避免极小间距构造出数亿 `CityGridEdge` 造成卡死/OOM。
+- **HTTP 请求过期与队列上限**（`HttpBridgeServer.cs` / `BridgeRequest.cs` / `BridgeSystem.cs`）：
+  - 每个入队请求记录 10 秒过期时间；客户端超时后 `Cancel()`；`BridgeSystem` 出队时
+    丢弃过期请求并记 `dropping expired bridge request`，不再出现“客户端收到 503 但操作稍后执行”。
+  - 主线程等待队列上限 **64**（超限立即返回 503 `bridge request queue is full`）；
+    `BridgeSystem.OnUpdate` 每帧最多处理 **8** 个请求，避免请求洪水拖住主线程。
+- **拆除记录（不弹确认）**（`CityMakerBuildSystem.cs` / `cityMakerTopLeft.tsx`）：
+  - 新地图流程不增加拆除确认；拆除完成后把实际被拆道路的 `prefab/index/version/x1/z1/x2/z2`
+    追加到账本 `ModsData/CityMaker/ledger-<city>.json` 的 `demolished` 数组并立即保存，
+    日志输出 `city-maker recorded demolished road: ...`。
+  - `StatusJson` 新增 `demolished` 计数；面板在计数 >0 时显示“已拆道路”一行。
+  - `LoadLedger` 即使 `roads` 为空也会读取 `demolished`，`SaveLedger` 始终写回该数组。
+- **实机验证（UITest10/UITest11，Plains）**：
+  - `primary=250&secondary=125&local=100`（下限修正后为 250/200/200）返回 400：
+    `grid too dense: 105x105 lines, 21632 edges`（约 0.7s 拒绝）；
+  - `primary=1&secondary=1&local=1` 被下限修正为 200/200/200，`/plan/city` 1.34s 返回
+    65×65 线 / 8320 边正常规划（不再卡死）；
+  - 建设 3102 件全部成功，`/citymaker/status` 含 `demolished=0`，账本含
+    `demolished: []` 字段；面板显示“已建路段/完成”且未显示冗余拆除行；
+  - 100 并发 `/state` 压测未出现异常或连接中断，游戏保持可响应；测试数据已清理，
+    游戏/Steam 已关闭并还原设置。

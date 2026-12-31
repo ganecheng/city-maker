@@ -25,15 +25,15 @@ namespace CS2MCP
 
         private readonly int m_Port;
         private readonly string m_Token;
-        private readonly Action<BridgeRequest> m_EnqueueToMainThread;
+        private readonly Func<BridgeRequest, bool> m_TryEnqueueToMainThread;
         private TcpListener m_Listener;
         private Thread m_AcceptThread;
         private volatile bool m_Running;
 
-        public HttpBridgeServer(int port, Action<BridgeRequest> enqueueToMainThread)
+        public HttpBridgeServer(int port, Func<BridgeRequest, bool> tryEnqueueToMainThread)
         {
             m_Port = port;
-            m_EnqueueToMainThread = enqueueToMainThread;
+            m_TryEnqueueToMainThread = tryEnqueueToMainThread;
             string token = Environment.GetEnvironmentVariable(TokenEnvVar);
             m_Token = string.IsNullOrEmpty(token) ? null : token.Trim();
         }
@@ -142,10 +142,20 @@ namespace CS2MCP
                 return BridgeResponse.Error(405, request.Path + " changes game state and requires POST");
             }
 
-            m_EnqueueToMainThread(request);
+            request.ExpiresUtc = DateTime.UtcNow.AddMilliseconds(MainThreadTimeoutMs);
+            if (!m_TryEnqueueToMainThread(request))
+            {
+                return BridgeResponse.Error(503, "bridge request queue is full; retry later");
+            }
             BridgeResponse response = request.WaitForResponse(MainThreadTimeoutMs);
-            return response ?? BridgeResponse.Error(503,
-                "simulation thread did not respond within 10s (game still loading, or bridge system disabled)");
+            if (response == null)
+            {
+                // Prevent a timed-out mutating request from executing later.
+                request.Cancel();
+                return BridgeResponse.Error(503,
+                    "simulation thread did not respond within 10s (game still loading, or bridge system disabled)");
+            }
+            return response;
         }
 
         private bool IsLoopbackHost(string host)

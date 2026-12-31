@@ -22,7 +22,9 @@ Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到
 - **参数配置**：规划参数已迁移到游戏原生 **选项 → city-maker** 菜单（`ModSetting`
   滑条/开关/重置），确认后写回 `config.json`；`/plan/city` 的查询参数仍可临时覆盖。
 - **同城保护**：已经生成过道路的城市不会重复生成（账本存于 `ModsData/CityMaker`），
-  需要重来时请重开一张新地图；不提供 demolish/重新生成功能。
+  需要重来时请重开一张新地图；不提供手动 demolish/重新生成功能。建路前为隧道让路而
+  自动拆除的挡路既有道路不弹确认（按新地图流程处理），记录在账本 `demolished` 字段
+  并计入面板“已拆道路”。
 
 ## 安装
 
@@ -78,7 +80,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
   中通过原生滑条/开关调整（包含“重置为默认参数”按钮），修改并保存后写回 `config.json`。
 - 也可直接编辑 `config.json`；模组在下次规划及启动加载 Options 时会读取该文件。
 - `/plan/city` 的查询参数（如 `maxTerrainSlope=0.16`）会覆盖本次调用的配置值。
-- 参数会做范围校验；未知字段会被忽略。
+- 参数会做范围校验：`primary`/`secondary`/`local` 的非零值最小为 200 m（0 表示关闭该级）；
+  全图网格硬上限为 100 线/轴、15000 边、30000 个零件，超限时 `/plan/city` 返回 400 并提示
+  增大间距或 `edgeMargin`；未知字段会被忽略。
 - 配置当前为 v10：旧版 `config.json` 会自动迁移（v1 开启 `allowSteepCorridor`；v2 的默认
   `maxWaterWidth=180` / `edgeMargin=125` 升为 `300` / `800`；v3 的默认 `maxWaterWidth=300`
   升为 `400`；v4 的默认 `edgeMargin=800` 降为 `600`；v5 的默认

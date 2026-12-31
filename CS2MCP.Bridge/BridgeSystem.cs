@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Threading;
 using Colossal.Serialization.Entities;
 using Game;
 using Game.Simulation;
@@ -16,6 +17,8 @@ namespace CS2MCP
     public sealed partial class BridgeSystem : GameSystemBase
     {
         public const int DefaultPort = 8642;
+        private const int MaxPendingRequests = 64;
+        private const int MaxRequestsPerFrame = 8;
 
         public static BridgeSystem Instance { get; private set; }
 
@@ -26,6 +29,18 @@ namespace CS2MCP
         private SimulationSystem m_SimulationSystem;
         private uint m_FrameIndexAtLoad;
         private readonly ConcurrentQueue<BridgeRequest> m_Pending = new ConcurrentQueue<BridgeRequest>();
+        private int m_PendingCount;
+
+        private bool TryEnqueueRequest(BridgeRequest request)
+        {
+            if (Interlocked.Increment(ref m_PendingCount) > MaxPendingRequests)
+            {
+                Interlocked.Decrement(ref m_PendingCount);
+                return false;
+            }
+            m_Pending.Enqueue(request);
+            return true;
+        }
 
         /// <summary>
         /// False until the simulation has advanced at least one frame after the
@@ -70,7 +85,7 @@ namespace CS2MCP
                 port = parsed;
             }
 
-            m_Server = new HttpBridgeServer(port, m_Pending.Enqueue);
+            m_Server = new HttpBridgeServer(port, TryEnqueueRequest);
             try
             {
                 m_Server.Start();
@@ -123,8 +138,17 @@ namespace CS2MCP
                     RunDismissesPopups = false;
                 }
             }
-            while (m_Pending.TryDequeue(out BridgeRequest request))
+            int handled = 0;
+            while (handled < MaxRequestsPerFrame && m_Pending.TryDequeue(out BridgeRequest request))
             {
+                Interlocked.Decrement(ref m_PendingCount);
+                if (request.IsExpired)
+                {
+                    Mod.Log.Warn($"dropping expired bridge request {request.Method} {request.Path}");
+                    request.Complete(BridgeResponse.Error(408, "request expired before the game could handle it"));
+                    continue;
+                }
+                handled++;
                 BridgeResponse response;
                 try
                 {

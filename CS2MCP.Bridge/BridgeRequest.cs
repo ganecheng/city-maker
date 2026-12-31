@@ -21,9 +21,24 @@ namespace CS2MCP
         public string Host;
         public string Origin;
         public string Token;
+        public DateTime? ExpiresUtc;
+
+        private volatile bool m_Cancelled;
 
         private readonly TaskCompletionSource<BridgeResponse> m_Completion =
             new TaskCompletionSource<BridgeResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>
+        /// True once the HTTP client gave up or the queue wait deadline passed.
+        /// The simulation thread must skip expired requests instead of applying
+        /// state changes the caller was already told failed.
+        /// </summary>
+        public bool IsExpired => m_Cancelled || (ExpiresUtc.HasValue && DateTime.UtcNow >= ExpiresUtc.Value);
+
+        public void Cancel()
+        {
+            m_Cancelled = true;
+        }
 
         public bool TryGetInt(string key, out int value)
         {

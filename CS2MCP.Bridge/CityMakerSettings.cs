@@ -57,11 +57,11 @@ namespace CS2MCP
         public int Primary { get; set; }
 
         [SettingsUISection(GroupRoads)]
-        [SettingsUISlider(min = 100f, max = 2000f, step = 25f)]
+        [SettingsUISlider(min = 200f, max = 2000f, step = 25f)]
         public int Secondary { get; set; }
 
         [SettingsUISection(GroupRoads)]
-        [SettingsUISlider(min = 50f, max = 1000f, step = 25f)]
+        [SettingsUISlider(min = 200f, max = 1000f, step = 25f)]
         public int Local { get; set; }
 
         [SettingsUISection(GroupRoads)]

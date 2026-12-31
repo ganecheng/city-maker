@@ -15,6 +15,7 @@ const PANEL_STATE = bindValue<string>(
     built: 0,
     failed: 0,
     ledger: 0,
+    demolished: 0,
     failures: [],
   }),
 );
@@ -37,6 +38,7 @@ interface PanelState {
   built: number;
   failed: number;
   ledger: number;
+  demolished: number;
   failures: FailureItem[];
 }
 
@@ -62,6 +64,7 @@ const EMPTY_STATE: PanelState = {
   built: 0,
   failed: 0,
   ledger: 0,
+  demolished: 0,
   failures: [],
 };
 
@@ -87,6 +90,7 @@ function parsePanelState(raw: string): PanelState {
       built: Number(parsed.built ?? 0),
       failed: Number(parsed.failed ?? 0),
       ledger: Number(parsed.ledger ?? 0),
+      demolished: Number(parsed.demolished ?? 0),
       failures,
     };
   } catch {
@@ -143,6 +147,13 @@ export const CityMakerTopLeft = () => {
               left="已建路段"
               right={String(state.ledger)}
             />
+            {state.demolished > 0 && (
+              <PanelSectionRow
+                className={styles.statusRow}
+                left="已拆道路"
+                right={String(state.demolished)}
+              />
+            )}
             {state.message && (
               <Tooltip tooltip={state.message} direction="down">
                 <div className={styles.singleLine}>{state.message}</div>

@@ -110,6 +110,17 @@ namespace CS2MCP
 
         private const float MinSurfacePieceLength = 20f;
         private const float MaxTunnelPieceLength = 195f;
+        private const int MinPrimarySpacing = 200;
+        private const int MinSecondarySpacing = 200;
+        private const int MinLocalSpacing = 200;
+        private const int MaxGridLinesPerAxis = 100;
+        private const int MaxGridEdges = 15000;
+        private const int MaxPlanPieces = 30000;
+
+        private static int ClampQuerySpacing(int value, int min)
+        {
+            return value <= 0 ? 0 : math.clamp(value, min, 5000);
+        }
 
         private static void AddTunnelSegmentPieces(
             List<object> pieceResults,
@@ -367,9 +378,15 @@ namespace CS2MCP
             }
 
             CityMakerConfig config = CityMakerConfig.Load();
-            int primary = request.TryGetInt("primary", out int rawPrimary) ? math.clamp(rawPrimary, 0, 5000) : config.Primary;
-            int secondary = request.TryGetInt("secondary", out int rawSecondary) ? math.clamp(rawSecondary, 0, 5000) : config.Secondary;
-            int local = request.TryGetInt("local", out int rawLocal) ? math.clamp(rawLocal, 0, 5000) : config.Local;
+            int primary = request.TryGetInt("primary", out int rawPrimary)
+                ? ClampQuerySpacing(rawPrimary, MinPrimarySpacing)
+                : ClampQuerySpacing(config.Primary, MinPrimarySpacing);
+            int secondary = request.TryGetInt("secondary", out int rawSecondary)
+                ? ClampQuerySpacing(rawSecondary, MinSecondarySpacing)
+                : ClampQuerySpacing(config.Secondary, MinSecondarySpacing);
+            int local = request.TryGetInt("local", out int rawLocal)
+                ? ClampQuerySpacing(rawLocal, MinLocalSpacing)
+                : ClampQuerySpacing(config.Local, MinLocalSpacing);
             if (primary == 0 && secondary == 0 && local == 0)
             {
                 return BridgeResponse.Error(400, "at least one of primary/secondary/local spacing must be > 0");
@@ -412,6 +429,15 @@ namespace CS2MCP
             if (xLines.Count < 2 || zLines.Count < 2)
             {
                 return BridgeResponse.Error(400, "region needs at least two grid lines per axis");
+            }
+            long plannedEdgeCount = 2L * (xLines.Count - 1) * (zLines.Count - 1);
+            if (xLines.Count > MaxGridLinesPerAxis || zLines.Count > MaxGridLinesPerAxis
+                || plannedEdgeCount > MaxGridEdges)
+            {
+                return BridgeResponse.Error(400,
+                    $"grid too dense: {xLines.Count}x{zLines.Count} lines, {plannedEdgeCount} edges " +
+                    $"(limits: {MaxGridLinesPerAxis} lines/axis, {MaxGridEdges} edges); " +
+                    "increase primary/secondary/local spacing or edgeMargin");
             }
 
             TerrainSystem terrain = World.GetOrCreateSystemManaged<TerrainSystem>();
@@ -1325,6 +1351,12 @@ namespace CS2MCP
                     {
                         AddTunnelSegmentPieces(pieceResults, group, prefabName, seg, xLines, zLines, heightData, planJunctionClearance);
                     }
+                }
+                if (pieceResults.Count > MaxPlanPieces)
+                {
+                    return BridgeResponse.Error(400,
+                        $"plan too large: {pieceResults.Count} pieces exceeds the limit of {MaxPlanPieces}; " +
+                        "increase spacing or edgeMargin");
                 }
             }
 
