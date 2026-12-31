@@ -233,7 +233,7 @@ try {
         Write-Host "game closed (exit $($p.ExitCode))"
         $runDir = Join-Path $root ".qwen\dev-run\last-exit"
         New-Item -ItemType Directory -Force -Path $runDir | Out-Null
-        foreach ($log in @((Join-Path $userData "Player.log"), (Join-Path $userData "Logs\CityMaker.log"))) {
+        foreach ($log in @((Join-Path $userData "Player.log"), (Join-Path $userData "Logs\city-maker.log"))) {
             if (Test-Path -LiteralPath $log) {
                 Copy-Item -LiteralPath $log -Destination (Join-Path $runDir (Split-Path -Leaf $log)) -Force
             }

@@ -1,3 +1,5 @@
+using System;
+using Colossal.IO.AssetDatabase;
 using Colossal.Logging;
 using Game;
 using Game.Modding;
@@ -6,13 +8,29 @@ namespace CS2MCP
 {
     public sealed class Mod : IMod
     {
-        public const string Name = "CityMaker";
+        public const string Name = "city-maker";
         public const string Version = "0.1.0";
 
         public static readonly ILog Log = LogManager.GetLogger(Name).SetShowsErrorsInUI(false);
+        private CityMakerSettings m_Settings;
 
         public void OnLoad(UpdateSystem updateSystem)
         {
+            try
+            {
+                m_Settings = new CityMakerSettings(this);
+                m_Settings.RegisterLocales();
+                CityMakerSettings defaults = m_Settings.Clone();
+                m_Settings.RegisterInOptionsUI();
+                AssetDatabase.global.LoadSettings(Name, m_Settings, defaults);
+                m_Settings.SyncFromConfig(CityMakerConfig.Load());
+                m_Settings.ApplyAndSave();
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"city-maker settings registration failed: {e.GetType().Name}: {e.Message}");
+            }
+
             Log.Info($"{Name} {Version} loading, registering bridge systems");
             updateSystem.UpdateAt<BridgeSystem>(SystemUpdatePhase.UIUpdate);
             updateSystem.UpdateAt<BridgeToolSystem>(SystemUpdatePhase.ToolUpdate);

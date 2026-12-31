@@ -269,7 +269,7 @@ C#）：
 
 ### 9.2 默认约定
 
-- 界面简体中文，模组名 CityMaker，左上角按钮打开面板。
+- 界面简体中文，模组显示名 city-maker，左上角按钮打开面板。
 - 道路预制体：主干 Medium/Large Road、次干 Medium Road、支路 Small Road；
   不生成高速。
 - 「重新生成」只清模组记录在案的道路，用户手动改动的内容不动。
@@ -348,13 +348,13 @@ C#）：
   （只加载本地 `Mods` 目录中的模组；`-disableCodeModding-` 末尾的 `-` 是故意的）。
   已封装为 `scripts/launch-game.ps1`。
 - 启动后约 1 分钟内桥接就绪：`GET http://127.0.0.1:8642/ping` 返回
-  `{"ok":true,"mod":"CityMaker","version":"0.1.0",...}`；菜单态 `gameMode=MainMenu`，
+  `{"ok":true,"mod":"city-maker","version":"0.1.0",...}`；菜单态 `gameMode=MainMenu`，
   用 `POST /game/new?mapId=...&cityName=...&theme=...` 新开城市，轮询 `/state`
   到 `cityLoaded=true` 即可用 `/build/road` 等接口。
 - 注意：CS2MCP 的 `/game/new` 当前强制关闭 `unlimitedMoney`/`unlockAll`/
   `unlockMapTiles` 三个作弊项，且 milestone 锁住的预制体（如 Large Road）需要
-  `force=true` 或后续由 CityMaker 的自动解锁功能处理。
-- 实机验收（2026-12-28）：CityMaker 0.1.0 成功加载；`/game/new` 在 River Valley
+  `force=true` 或后续由 city-maker 的自动解锁功能处理。
+- 实机验收（2026-12-28）：city-maker 0.1.0 成功加载；`/game/new` 在 River Valley
   新建 `CityMakerTest`；截图左上角出现 `CM` 按钮（`GameTopLeft` 注入生效）；
   `POST /build/road` 建出 100 m `Small Road`，`/city/roads` 可查回。
 
@@ -1364,3 +1364,96 @@ C#）：
   `grid-template-columns: 1fr`（改为纵向 flex），输出 CSS 无 `rem`/`inset`/`flex-flow`。
 - `ui/package.json` / lock 将 `sass` 锁定为 **1.78.0**（防高版本 CSS Color 4 语法）；
   构建通过（`scripts/build.ps1 -SkipMcp`），实机加载 `Player.log` 无 UI/CSS 解析告警。
+
+## 46. 参数迁入 Options 菜单与精简 CM 面板（2026-12-31）
+
+- 背景：§45 的 `InfoRow` / `InfoSectionFoldout` 在运行时并不存在（`cs2/ui` 仅导出
+  `PanelSectionRow` / `PanelFoldout`），`px` 字号过小、自绘开关无状态感；且用户要求
+  把参数设置迁到游戏原生 Options 菜单，CM 面板只保留状态、进度、开始/停止、失败摘要。
+- 参数设置迁入原生 Options（`CityMakerSettings : ModSetting`）：
+  - `[FileLocation("ModsSettings/CityMaker/CityMaker")]`，
+    `[SettingsUIGroupOrder]` / `[SettingsUIShowGroupName]` 分为道路网、隧道与障碍、
+    河流与水域、操作四组；14 个 `SettingsUISlider` / 开关属性 + “重置为默认参数”
+    `SettingsUIButton`（带确认）。
+  - 分组：道路网（主/次/支路间距、路口间距、边缘留距、建筑净距、避开建筑与设施）；
+    隧道与障碍（最大地形坡度 %、下穿点间距、障碍净距、河岸净距、允许隧道走廊跨陡坡）；
+    河流与水域（最大河流宽度、水域深度阈值 cm、采样步长）；操作（重置默认）。
+  - 中英文案通过嵌入资源 `CS2MCP.Bridge/Locales/zh-HANS.json` / `en-US.json`
+    （`CS2MCP.Bridge.csproj` 的 `EmbeddedResource`，逻辑名 `CityMaker.Locales.<locale>.json`）
+    在 `Mod.OnLoad` 中用本地化 `MemorySource` 按 locale 注册（`选项.SECTION[CityMaker.CS2MCP.Mod]`
+    等 ModSetting 约定键）。
+  - `Mod.OnLoad` 注册顺序：`new CityMakerSettings(this)` → `RegisterLocales()` →
+    `RegisterInOptionsUI()` → `AssetDatabase.global.LoadSettings` → `SyncFromConfig`
+    读取现有 `config.json` → `ApplyAndSave()`；异常仅记 Warn 不阻断桥接启动。
+  - `Apply()` 把属性写回 `CityMakerConfig`（坡度 %→0.18、水深 cm→0.30 等换算）、
+    `Sanitize()`、`Save()` 到原 `config.json`，再同步界面值，并调用 `base.Apply()`。
+    `config.json` 仍是规划器与 HTTP 接口的唯一数据源。
+  - `CityMakerUISystem` 移除配置绑定 / `configState` / `setConfig` 触发与文件 mtime
+    轮询，只保留 `panelState`、`start`、`stop`。
+- 精简 CM 面板：
+  - `cityMakerTopLeft.tsx` 仅显示阶段行（`processed / total`）、进度条、成功/失败、
+    已建路段、单行消息（Tooltip 看全文）、开始生成/停止按钮、Options 提示，以及失败摘要
+    `PanelFoldout`（最多 3 条，单行+Tooltip）。
+  - `cityMakerTopLeft.module.scss` 使用社区实践：`rem`、游戏 CSS 变量
+    （`--fontSizeM/S`、`--textColor`、`--accentColorNormal`、`--menuText1Normal`）、
+    `white-space: nowrap`、`coh-font-fit-mode: shrink`、`overflow: hidden`，确保状态文字单行。
+- 实机验证（UITest6，Plains）：
+  - 启动日志无 `settings registration failed`；`config.json` 在启动时被 `ApplyAndSave`
+    重写且保持 v10 默认值；
+  - 游戏暂停菜单 → 选项：左侧出现 `city-maker` 条目（游戏 Options 侧栏样式显示为
+    全大写 `CITY-MAKER`，见 §47），分类下正常渲染全部四组参数、
+    当前默认数值、中文标签/说明与“重置为默认参数”按钮（中文本地化生效）；
+  - CM 精简面板：默认状态显示“空闲 0/0”、成功/失败、已建路段，无参数表单；
+  - 点击“开始生成”进入 `running/batch`，面板显示“批量提交中 3093 / 3093”、进度条、
+    单行消息“等待游戏应用：3093/3093”，开始按钮置灰、停止可用；完成后显示
+    “已完成”“成功 / 失败 3093 / 0”“已建路段 3169”与单行消息
+    “完成：成功 3093 段，失败 0 段”，说明开始/停止绑定与进度推送正常；
+  - `UI.log` 无新增错误；测试 ledger 已清理，游戏/Steam 已关闭、设置已还原。
+- 备注：`ModsSettings/CityMaker/CityMaker.coc` 在本次未修改参数的验证中未落盘
+  （与 Placemaker 的 `ModsSettings/Placemaker` 空目录一致），但 Options 读取与
+  `Apply()` 写 `config.json` 链路均已验证；实际修改参数后的 `.coc` 落盘行为可在后续
+  实机操作中再确认。
+
+## 47. 模组显示名统一为 city-maker（2026-12-31）
+
+- 用户要求：模组名和文档中出现名称的地方统一为精确的 `city-maker`，不做大小写转换，
+  不添加中文翻译。
+- 已统一的展示层：
+  - `Mod.Name = "city-maker"`：`/ping`、`/state` 的 `mod` 字段返回 `city-maker`，
+    日志文件名变为 `Logs/city-maker.log`（`scripts/launch-game.ps1` 同步读取新文件名）。
+  - Options 本地化：`Locales/zh-HANS.json`、`en-US.json` 的 `Options.SECTION[...]`
+    均改为 `city-maker`；`ResetSettings` 说明中的名称同步为 `city-maker`。
+  - CM 面板：入口 Tooltip、Panel 标题、Options 提示统一为 `city-maker`；
+    面板标题包一层 `.panelTitle { text-transform: none }`，覆盖游戏 Panel 主题的
+    `text-transform: uppercase`，实机显示为小写 `city-maker`。
+  - C# 日志文案前缀（`CityMaker ...` → `city-maker ...`）与相关注释同步。
+  - 文档：README、`docs/ui-guide.md`、`docs/roadmap.md`、`docs/research.md` 中的
+    模组称呼改为 `city-maker`，不再使用 `CityMaker 自动路网` / `CITYMAKER` 译名。
+- 保留的技术标识符（改动会破坏兼容性，不在统一范围内）：程序集/DLL 名 `CityMaker`、
+  安装目录 `Mods\CityMaker`、UI `mod.json` id `CityMaker`、ModSetting id
+  `CityMaker.CS2MCP.Mod` 及对应本地化键、`CityMaker*` 类名/文件名、`/citymaker/*`
+  接口路径、`ModsData/CityMaker` / `ModsSettings/CityMaker` 数据路径、历史日志与
+  测试存档名（如 `CityMaker.log`、`CityMakerTest`）。
+- 已知限制：游戏原生 Options 侧栏条目使用全局样式 `.item_pq7 { text-transform: uppercase }`，
+  该样式对所有选项分区生效，模组无法只针对自己的条目覆盖而不影响其他分区；因此条目
+  原始值为 `city-maker`，实机侧栏视觉显示为 `CITY-MAKER`。若强行全局去掉大写会改变
+  游戏原生 Options 样式，本次未采用。
+- 实机验证（UITest7，Plains）：
+  - `scripts/build.ps1 -SkipMcp` 构建通过；
+  - 启动日志无设置注册失败，`/ping` 返回 `{"mod":"city-maker"}`，日志写入
+    `Logs/city-maker.log`；
+  - Options 中 `city-maker` 分区可打开，四组参数正常渲染（侧栏视觉为大写，见上）；
+  - CM 面板标题与提示显示 `city-maker`，面板功能正常；
+  - 测试 ledger（如有）已清理，游戏/Steam 已关闭、设置已还原。
+
+## 48. CM 按钮改为原生 floating 圆角矩形（2026-12-31）
+
+- 用户要求：左上角 CM 按钮与其他游戏图标一致，做成圆角矩形。
+- 实现：`ui/src/mods/cityMakerTopLeft.tsx` 的入口按钮由 `variant="round"` 改为
+  `variant="floating"`；SCSS 删除自定义 44rem 圆形背景/边框/阴影及 hover/active 覆盖，
+  只保留文字白色、16rem、加粗样式。按钮直接复用游戏原生 floating 按钮样式
+  （`--floatingToggleSize: 40rem`、`--floatingToggleBorderRadius: 6rem`、accent 背景与
+  原生 hover/active 状态）。
+- 实机验证（UITest8，Plains）：CM 按钮与左上角原生信息图标同为圆角方形的浅蓝色图标
+  按钮，`CM` 白色加粗文字居中；点击后 city-maker 面板正常打开；测试数据已清理，
+  游戏/Steam 已关闭、设置已还原。

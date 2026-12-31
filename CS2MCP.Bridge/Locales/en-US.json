@@ -1,0 +1,43 @@
+{
+  "Options.SECTION[CityMaker.CS2MCP.Mod]": "city-maker",
+  "Options.GROUP[CityMaker.CS2MCP.Mod.GroupRoads]": "Road Network",
+  "Options.GROUP[CityMaker.CS2MCP.Mod.GroupTunnel]": "Tunnels & Obstacles",
+  "Options.GROUP[CityMaker.CS2MCP.Mod.GroupWater]": "Rivers & Water",
+  "Options.GROUP[CityMaker.CS2MCP.Mod.GroupActions]": "Actions",
+
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Primary]": "Primary spacing (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Primary]": "Primary grid spacing; uses XL Road Divided (8 lanes, 40 m wide).",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Secondary]": "Secondary spacing (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Secondary]": "Secondary grid spacing; uses Large Road Divided (6 lanes, 32 m wide).",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Local]": "Local spacing (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Local]": "Local grid spacing; uses Large Road (6 lanes, 32 m wide).",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.JunctionClearance]": "Junction clearance (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.JunctionClearance]": "Base distance between tunnel portals/ramps and grid junctions; effective value scales with road width.",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.EdgeMargin]": "Map edge margin (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.EdgeMargin]": "Inset distance of the grid from the map boundary.",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.BuildingClearance]": "Building clearance (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.BuildingClearance]": "Extra clearance kept from buildings.",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.AvoidBuildings]": "Avoid buildings and facilities",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.AvoidBuildings]": "Keep roads and tunnels away from buildings and facilities.",
+
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.MaxTerrainSlopePercent]": "Max terrain slope (%)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.MaxTerrainSlopePercent]": "Grid edges steeper than this are skipped (18 means 0.18; prefab limit 0.20).",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.CrossingSpacing]": "Crossing spacing (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.CrossingSpacing]": "Desired spacing of tunnel crossings along an obstacle corridor; minimum gap is 0.6x this value.",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ObstacleClearance]": "Obstacle clearance (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ObstacleClearance]": "Extra clearance from highways, railways and power lines.",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.RiverBankClearance]": "River bank clearance (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.RiverBankClearance]": "Extra clearance from river banks and shores.",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.AllowSteepCorridor]": "Allow steep tunnel corridors",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.AllowSteepCorridor]": "Allow tunnel corridor spans to include steep terrain.",
+
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.MaxWaterWidth]": "Max river width (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.MaxWaterWidth]": "Maximum minor-axis width of a water body still treated as a river.",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.WaterDepthCm]": "Water depth threshold (cm)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.WaterDepthCm]": "Depth above which cells count as water (30 means 0.30 m).",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.SampleStep]": "Sampling step (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.SampleStep]": "Sampling step used to detect water along grid lines.",
+
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "Reset to defaults",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "Restore all city-maker planning parameters to defaults."
+}

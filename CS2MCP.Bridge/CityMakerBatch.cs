@@ -19,7 +19,7 @@ namespace CS2MCP
     }
 
     /// <summary>
-    /// Batch CreationDefinition + NetCourse path for CityMaker: queues all road
+    /// Batch CreationDefinition + NetCourse path for city-maker: queues all road
     /// definitions in one frame (so the game treats them as one set and merges
     /// shared endpoints into junctions), waits until consumed, then matches the
     /// newly created edges back to plan pieces for the ledger. Also implements
@@ -140,7 +140,7 @@ namespace CS2MCP
             m_LastFailed = 0;
             m_State = "running";
             m_Message = $"准备批量提交：共 {m_BatchTotal} 段";
-            Mod.Log.Info($"CityMaker batch prepared: {m_BatchTotal} pieces (query plan)");
+            Mod.Log.Info($"city-maker batch prepared: {m_BatchTotal} pieces (query plan)");
         }
 
         private void SubmitBatchDefinitions()
@@ -282,7 +282,7 @@ namespace CS2MCP
             m_BatchWaitFrames = 0;
             m_BatchSettleFrames = 0;
             m_Message = $"已提交 {m_BatchSubmitted} 条道路定义，等待游戏应用…";
-            Mod.Log.Info($"CityMaker batch submitted: {m_BatchSubmitted} definitions (pre-submit failed: {m_BatchTotal - m_BatchSubmitted})");
+            Mod.Log.Info($"city-maker batch submitted: {m_BatchSubmitted} definitions (pre-submit failed: {m_BatchTotal - m_BatchSubmitted})");
         }
 
         private void StepBatchCreate()
@@ -306,7 +306,7 @@ namespace CS2MCP
             m_BatchSettleFrames = 0;
             if (m_BatchWaitFrames > BatchMaxWaitFrames)
             {
-                Mod.Log.Warn($"CityMaker batch apply timeout: {pending} definitions still pending after {m_BatchWaitFrames} frames");
+                Mod.Log.Warn($"city-maker batch apply timeout: {pending} definitions still pending after {m_BatchWaitFrames} frames");
                 FinalizeBatch();
             }
         }
@@ -462,7 +462,7 @@ namespace CS2MCP
                 m_BatchNeedsSubmit = false;
                 m_State = "running";
                 m_Message = $"批量已应用 {built} 段，{missing.Count} 段改走原生管线重试…";
-                Mod.Log.Info($"CityMaker batch: {built} applied, retrying {missing.Count} via native pipeline");
+                Mod.Log.Info($"city-maker batch: {built} applied, retrying {missing.Count} via native pipeline");
                 m_GridBuilder.Submit(fallbackJob, m_Handlers);
                 return;
             }
@@ -499,7 +499,7 @@ namespace CS2MCP
                     lines.Add($"{pair.Value}x {pair.Key}");
                 }
                 lines.Sort();
-                Mod.Log.Warn($"CityMaker batch failures ({failed}): " + string.Join(" | ", lines.GetRange(0, System.Math.Min(5, lines.Count))));
+                Mod.Log.Warn($"city-maker batch failures ({failed}): " + string.Join(" | ", lines.GetRange(0, System.Math.Min(5, lines.Count))));
             }
             SaveLedger();
             m_LastTotal = m_BatchTotal;
@@ -518,7 +518,7 @@ namespace CS2MCP
             m_Message = stopped
                 ? $"已停止（批量已应用）：成功 {built} 段，失败 {failed} 段"
                 : $"完成：成功 {built} 段，失败 {failed} 段";
-            Mod.Log.Info($"CityMaker batch finished: built={built} failed={failed} ledger={m_Ledger.Count}");
+            Mod.Log.Info($"city-maker batch finished: built={built} failed={failed} ledger={m_Ledger.Count}");
             RestoreSimulation();
         }
 

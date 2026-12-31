@@ -20,7 +20,7 @@ using UnityEngine.Scripting;
 namespace CS2MCP
 {
     /// <summary>
-    /// CityMaker whole-map builder controller: plans via /plan/city (pieces=true),
+    /// city-maker whole-map builder controller: plans via /plan/city (pieces=true),
     /// submits the pieces as one batch of CreationDefinition + NetCourse (with a
     /// native-pipeline fallback for pieces the game did not apply), pauses the
     /// simulation while building and restores the previous speed when finished.
@@ -281,11 +281,11 @@ namespace CS2MCP
                         skipped++;
                     }
                 }
-                Mod.Log.Info($"CityMaker ledger loaded for '{cityName}': {m_Ledger.Count} roads (skipped {skipped})");
+                Mod.Log.Info($"city-maker ledger loaded for '{cityName}': {m_Ledger.Count} roads (skipped {skipped})");
             }
             catch (Exception e)
             {
-                Mod.Log.Warn($"CityMaker ledger load failed for '{cityName}': {e.GetType().Name}: {e.Message}");
+                Mod.Log.Warn($"city-maker ledger load failed for '{cityName}': {e.GetType().Name}: {e.Message}");
             }
         }
 
@@ -333,7 +333,7 @@ namespace CS2MCP
             }
             catch (Exception e)
             {
-                Mod.Log.Warn($"CityMaker ledger save failed for '{m_LedgerCity}': {e.GetType().Name}: {e.Message}");
+                Mod.Log.Warn($"city-maker ledger save failed for '{m_LedgerCity}': {e.GetType().Name}: {e.Message}");
             }
         }
 
@@ -433,7 +433,7 @@ namespace CS2MCP
             m_LastTotal = job.Pieces.Count;
             m_LastBuilt = 0;
             m_LastFailed = 0;
-            Mod.Log.Info($"CityMaker build submitted: {job.Pieces.Count} pieces via batch definitions (query='{query}')");
+            Mod.Log.Info($"city-maker build submitted: {job.Pieces.Count} pieces via batch definitions (query='{query}')");
             if (m_PendingDemolitions != null && m_PendingDemolitions.Count > 0)
             {
                 m_DemolitionJob = job;
@@ -442,7 +442,7 @@ namespace CS2MCP
                 m_DemolitionRequest = null;
                 m_State = "running";
                 m_Message = $"拆除挡路道路 0/{m_PendingDemolitions.Count}…";
-                Mod.Log.Info($"CityMaker will demolish {m_PendingDemolitions.Count} blocking road(s) before building");
+                Mod.Log.Info($"city-maker will demolish {m_PendingDemolitions.Count} blocking road(s) before building");
                 return true;
             }
             BeginBatchBuild(job);
@@ -678,7 +678,7 @@ namespace CS2MCP
                     lines.Add($"{pair.Value}x {pair.Key}");
                 }
                 lines.Sort();
-                Mod.Log.Warn($"CityMaker failures ({failed}): " + string.Join(" | ", lines.GetRange(0, System.Math.Min(5, lines.Count))));
+                Mod.Log.Warn($"city-maker failures ({failed}): " + string.Join(" | ", lines.GetRange(0, System.Math.Min(5, lines.Count))));
             }
             SaveLedger();
             m_LastProcessed = pieces.Count;
@@ -699,7 +699,7 @@ namespace CS2MCP
             {
                 m_Message = $"失败：{job.Error ?? job.Summary ?? "unknown"}";
             }
-            Mod.Log.Info($"CityMaker job finished: state={job.State} built={built} failed={failed} cancelled={cancelled} ledger={m_Ledger.Count} note={job.Error}");
+            Mod.Log.Info($"city-maker job finished: state={job.State} built={built} failed={failed} cancelled={cancelled} ledger={m_Ledger.Count} note={job.Error}");
             if (m_FallbackOverBatch)
             {
                 m_FallbackOverBatch = false;
@@ -754,7 +754,7 @@ namespace CS2MCP
                 {
                     if (m_DemolitionWaitFrames > 900)
                     {
-                        Mod.Log.Warn("CityMaker demolition request timed out");
+                        Mod.Log.Warn("city-maker demolition request timed out");
                         m_DemolitionRequest = null;
                         m_DemolitionWaitFrames = 0;
                         m_DemolitionIndex++;
@@ -764,7 +764,7 @@ namespace CS2MCP
                 BridgeResponse response = m_DemolitionRequest.Result;
                 if (response != null && response.Status != 200)
                 {
-                    Mod.Log.Warn($"CityMaker demolition request failed: status={response.Status}");
+                    Mod.Log.Warn($"city-maker demolition request failed: status={response.Status}");
                 }
                 m_DemolitionRequest = null;
                 m_DemolitionWaitFrames = 0;
@@ -788,7 +788,7 @@ namespace CS2MCP
                 Entity target = FindExistingRoadEntity(prefab, x1, z1, x2, z2);
                 if (target == Entity.Null)
                 {
-                    Mod.Log.Info($"CityMaker demolition skipped (road not found): {prefab} ({x1:F1},{z1:F1})->({x2:F1},{z2:F1})");
+                    Mod.Log.Info($"city-maker demolition skipped (road not found): {prefab} ({x1:F1},{z1:F1})->({x2:F1},{z2:F1})");
                     m_DemolitionIndex++;
                     continue;
                 }
@@ -842,7 +842,7 @@ namespace CS2MCP
             }
             catch (Exception e)
             {
-                Mod.Log.Warn($"CityMakerBuildSystem error: {e.GetType().Name}: {e.Message}");
+                Mod.Log.Warn($"city-maker build error: {e.GetType().Name}: {e.Message}");
             }
         }
 

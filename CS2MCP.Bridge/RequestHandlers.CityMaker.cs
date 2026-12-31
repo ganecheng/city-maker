@@ -6,7 +6,7 @@ using Unity.Entities;
 namespace CS2MCP
 {
     /// <summary>
-    /// Dev/automation endpoints for the CityMaker build controller (the same
+    /// Dev/automation endpoints for the city-maker build controller (the same
     /// controller the in-game CM panel triggers): status / start / stop.
     /// </summary>
     public sealed partial class RequestHandlers

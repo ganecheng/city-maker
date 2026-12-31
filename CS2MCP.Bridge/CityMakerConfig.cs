@@ -6,7 +6,7 @@ using UnityEngine;
 namespace CS2MCP
 {
     /// <summary>
-    /// Persistent planner defaults for CityMaker. Stored in
+    /// Persistent planner defaults for city-maker. Stored in
     /// ModsData/CityMaker/config.json, read by /plan/city when a query
     /// parameter is omitted, and read/written by the in-game CM panel.
     /// </summary>
@@ -239,7 +239,7 @@ namespace CS2MCP
             }
             catch (Exception e)
             {
-                Mod.Log.Warn($"CityMaker config load failed: {e.GetType().Name}: {e.Message}");
+                Mod.Log.Warn($"city-maker config load failed: {e.GetType().Name}: {e.Message}");
             }
             return config;
         }
@@ -258,7 +258,7 @@ namespace CS2MCP
             }
             catch (Exception e)
             {
-                Mod.Log.Warn($"CityMaker config save failed: {e.GetType().Name}: {e.Message}");
+                Mod.Log.Warn($"city-maker config save failed: {e.GetType().Name}: {e.Message}");
             }
         }
 

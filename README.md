@@ -17,10 +17,10 @@ Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到
 - **自动路口**：网格道路在路口自动连接；启用无限资金与全地图/全里程碑/全预制体解锁。
 - **安全留距**：坡道端点与隧道洞口距网格路口按路宽取 `max(44, 本路半宽 + 最大路半宽 20 + 12)`（主路 52 m、次/支路 48 m），高速/铁路/输电线额外净距与河岸净距均 8 m，地图边缘留距 600 m，避免路肩重叠与物体重叠。
 - **自动暂停**：生成期间暂停模拟，结束后恢复原速度。
-- **CM 面板**：左上角 CM 按钮打开面板，显示阶段、进度、规划统计、受阻统计、隧道失败
-  摘要与失败原因；提供“开始生成 / 停止”与参数设置。
-- **参数配置**：规划参数保存在 `config.json`，面板与配置文件双向读写；`/plan/city`
-  的查询参数可临时覆盖。
+- **CM 面板**：左上角 CM 按钮打开精简面板，只保留状态、进度、开始/停止、失败摘要与
+  少量常用按钮；阶段/进度/消息等状态文字尽量单行显示。
+- **参数配置**：规划参数已迁移到游戏原生 **选项 → city-maker** 菜单（`ModSetting`
+  滑条/开关/重置），确认后写回 `config.json`；`/plan/city` 的查询参数仍可临时覆盖。
 - **同城保护**：已经生成过道路的城市不会重复生成（账本存于 `ModsData/CityMaker`），
   需要重来时请重开一张新地图；不提供 demolish/重新生成功能。
 
@@ -28,8 +28,7 @@ Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到
 
 ### 从已构建版本安装
 
-将 `CityMaker` 模组文件夹（包含 `CityMaker.dll`、`CityMaker.mjs`、`CityMaker.css`
-等）复制到：
+将模组文件夹（包含 `CityMaker.dll`、`CityMaker.mjs`、`CityMaker.css` 等）复制到：
 
 ```text
 %USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Mods\CityMaker
@@ -56,13 +55,15 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ## 使用
 
 1. 进入任意城市或新开一张地图；模组会自动解锁全部地块/里程碑/预制体并开启无限资金。
-2. 点击左上角 **CM** 按钮打开面板，点击 **开始生成**。
+2. 点击左上角 **CM** 按钮打开精简面板，点击 **开始生成**；如需调整规划参数，先到
+   游戏暂停菜单的 **选项 → city-maker** 中设置。
 3. 生成过程会自动暂停模拟，完成（通常数秒到十余秒，视地图与机器而定）后自动恢复。
 4. 面板会显示：
-   - 阶段：规划中 / 批量提交中 / 原生回退中 / 已完成 等
-   - 进度、成功/失败件数、已建路段数
-   - 规划统计：地面件数、隧道件数、受阻统计、隧道方案失败与原因
-   - 失败原因列表（最多显示前 3 条）
+   - 阶段与进度（单行）：规划中 / 批量提交中 / 原生回退中 / 已完成 等，以及
+     `processed / total` 进度条
+   - 成功/失败件数、已建路段数
+   - 单行消息（悬停可看完整文本）
+   - 失败摘要折叠区（最多显示前 3 条）
 5. 同一城市生成过后再次点击“开始生成”会被拒绝；需要重来请新开地图。
 
 ## 参数配置
@@ -73,8 +74,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 %USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\ModsData\CityMaker\config.json
 ```
 
-- 首次进入城市时自动生成默认配置；也可以在面板“参数设置（保存后下次生成生效）”中修改并保存。
-- 面板保存会写回 `config.json`；直接编辑该文件后约 1 秒内面板会自动重新读取（规划时也会读取）。
+- 首次进入城市时自动生成默认配置；推荐在游戏 **选项 → city-maker**
+  中通过原生滑条/开关调整（包含“重置为默认参数”按钮），修改并保存后写回 `config.json`。
+- 也可直接编辑 `config.json`；模组在下次规划及启动加载 Options 时会读取该文件。
 - `/plan/city` 的查询参数（如 `maxTerrainSlope=0.16`）会覆盖本次调用的配置值。
 - 参数会做范围校验；未知字段会被忽略。
 - 配置当前为 v10：旧版 `config.json` 会自动迁移（v1 开启 `allowSteepCorridor`；v2 的默认
@@ -112,7 +114,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
   **整边避让**，暂不自动切分接入（`existingRoadJunctionTotal = 0`）。
 - 高速公路不建立互通立交；新路网仅在下方或上方穿越，不自动连入高速。
 - 大水域、陡坡、建筑/设施区域会被避让，可能留下缺口；`allowSteepCorridor` 默认开启
-  （可在面板参数设置中关闭），开启后河流等障碍隧道更易生成，但坡道冲突删边更多。
+  （可在 选项 → city-maker 中关闭），开启后河流等障碍隧道更易生成，但坡道冲突删边更多。
 - 坡道附近冲突的垂直道路会被删除，可能产生少量断头路；`allowSteepCorridor=true` 时更明显。
 - 不支持自动跨线桥；隧道优先，桥梁不在自动生成范围内。
 - 生成结果基于当前城市地形/既有网络；读取旧存档或游戏版本升级后可能不同。
@@ -127,9 +129,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 
 ## 目录结构
 
-- `CS2MCP.Bridge/`：游戏内 C# 模组（fork 自 CS2MCP，Apache-2.0），包含 CityMaker 功能
+- `CS2MCP.Bridge/`：游戏内 C# 模组（fork 自 CS2MCP，Apache-2.0），包含 city-maker 功能
 - `mcp-server/`：CS2MCP 的 MCP 服务端（Node.js + TypeScript）
-- `ui/`：CityMaker 游戏内面板（React + TypeScript + webpack）
+- `ui/`：city-maker 游戏内面板（React + TypeScript + webpack）
 - `tests/`：回归脚本与测试素材
 - `docs/research.md`：可行性调研、需求对齐、实现与实测记录
 - `docs/roadmap.md`：后续待办与优先级路线图

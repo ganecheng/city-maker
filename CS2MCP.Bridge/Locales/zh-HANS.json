@@ -1,0 +1,43 @@
+{
+  "Options.SECTION[CityMaker.CS2MCP.Mod]": "city-maker",
+  "Options.GROUP[CityMaker.CS2MCP.Mod.GroupRoads]": "道路网",
+  "Options.GROUP[CityMaker.CS2MCP.Mod.GroupTunnel]": "隧道与障碍",
+  "Options.GROUP[CityMaker.CS2MCP.Mod.GroupWater]": "河流与水域",
+  "Options.GROUP[CityMaker.CS2MCP.Mod.GroupActions]": "操作",
+
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Primary]": "主路间距 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Primary]": "主路网格间距，对应 XL Road Divided（8 车道，40 m 宽）。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Secondary]": "次路间距 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Secondary]": "次路网格间距，对应 Large Road Divided（6 车道，32 m 宽）。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Local]": "支路间距 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Local]": "支路网格间距，对应 Large Road（6 车道，32 m 宽）。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.JunctionClearance]": "路口留距 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.JunctionClearance]": "隧道坡道/洞口与网格路口的最小基础距离；实际会按路宽取更大值。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.EdgeMargin]": "地图边缘留距 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.EdgeMargin]": "网格与地图边界保持的内缩距离。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.BuildingClearance]": "建筑净距 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.BuildingClearance]": "道路与建筑物保持的额外净距。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.AvoidBuildings]": "避开建筑与设施",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.AvoidBuildings]": "启用后路网与隧道会避开建筑和设施。",
+
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.MaxTerrainSlopePercent]": "最大地形坡度 (%)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.MaxTerrainSlopePercent]": "地形坡度超过此值的网格边跳过不建（18 表示 0.18，预制体上限 0.20）。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.CrossingSpacing]": "下穿点间隔 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.CrossingSpacing]": "同一障碍走廊内下穿点的期望间隔，相邻最小间距为其 0.6 倍。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ObstacleClearance]": "障碍净距 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ObstacleClearance]": "道路与高速公路/铁路/输电线的额外净距。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.RiverBankClearance]": "河岸净距 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.RiverBankClearance]": "道路与河岸/水岸的额外净距。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.AllowSteepCorridor]": "允许隧道走廊跨陡坡",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.AllowSteepCorridor]": "允许隧道走廊跨度包含陡坡地形。",
+
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.MaxWaterWidth]": "最大河流宽度 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.MaxWaterWidth]": "可作为河流下穿的最大水域短轴宽度，超过则视为大水域。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.WaterDepthCm]": "水域深度阈值 (cm)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.WaterDepthCm]": "水深超过此值判定为水域（30 表示 0.30 m）。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.SampleStep]": "采样步长 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.SampleStep]": "沿网格线探测水域的采样步长。",
+
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "重置为默认参数",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "将 city-maker 的所有规划参数恢复为默认值。"
+}

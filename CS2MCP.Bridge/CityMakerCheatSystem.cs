@@ -15,7 +15,7 @@ using UnityEngine.Scripting;
 namespace CS2MCP
 {
     /// <summary>
-    /// CityMaker: when a city is loaded or created, automatically unlock all
+    /// city-maker: when a city is loaded or created, automatically unlock all
     /// locked prefabs and milestones, unlock every map tile, and keep the city
     /// treasury topped up (unlimited money). Always on, per the agreed usage
     /// mode ("无限资金，解锁全部").
