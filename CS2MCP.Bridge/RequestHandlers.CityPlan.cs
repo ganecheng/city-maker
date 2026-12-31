@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Colossal.Mathematics;
 using Game.Net;
@@ -142,6 +144,37 @@ namespace CS2MCP
             public TerrainSnapshot Terrain;
             public WaterDepthSnapshot Water;
         }
+
+        private sealed class CityPlanBaseSnapshot
+        {
+            public TerrainSnapshot Terrain;
+            public WaterDepthSnapshot Water;
+            public List<ObstacleEdge> ObstacleEdges;
+            public List<CityBuildingFootprint> RawBuildings;
+            public List<CityExistingRoad> ExistingRoads;
+            public Dictionary<string, TunnelPrefabInfo> PrefabInfos;
+            public int RoadCount;
+            public int BuildingCount;
+            public float CapturedAt;
+        }
+
+        private sealed class CityPlanJob
+        {
+            public string Key;
+            public CityPlanInputs Inputs;
+            public readonly List<BridgeRequest> Waiters = new List<BridgeRequest>();
+            public readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
+        }
+
+        private const int MaxPlanJobs = 4;
+        private const float SnapshotReuseSeconds = 10f;
+
+        private readonly object m_PlanGate = new object();
+        private readonly Dictionary<string, CityPlanJob> m_PlanJobs =
+            new Dictionary<string, CityPlanJob>(StringComparer.Ordinal);
+        private readonly SemaphoreSlim m_PlanSemaphore = new SemaphoreSlim(1, 1);
+        private CityPlanBaseSnapshot m_PlanSnapshot;
+        private Entity m_PlanSnapshotCity;
 
         private const float MinSurfacePieceLength = 20f;
         private const float MaxTunnelPieceLength = 195f;
@@ -407,9 +440,14 @@ namespace CS2MCP
 
         private BridgeResponse PlanCity(BridgeRequest request)
         {
-            if (!TryGetCity(out _, out BridgeResponse error))
+            if (!TryGetCity(out Entity city, out BridgeResponse error))
             {
                 return error;
+            }
+            string planKey = CityPlanKey(city, request);
+            if (TryAttachPlanWaiter(planKey, request))
+            {
+                return null;
             }
 
             CityMakerConfig config = CityMakerConfig.Load();
@@ -474,6 +512,12 @@ namespace CS2MCP
                     "increase primary/secondary/local spacing or edgeMargin");
             }
 
+            if (PlanQueueIsFull())
+            {
+                return BridgeResponse.Error(503, "plan queue is full; retry later");
+            }
+
+            CityPlanBaseSnapshot baseSnapshot = GetOrCapturePlanSnapshot(city);
             var inputs = new CityPlanInputs
             {
                 Primary = primary,
@@ -500,32 +544,231 @@ namespace CS2MCP
                 AvoidBuildings = avoidBuildings,
                 XLines = xLines,
                 ZLines = zLines,
-                ObstacleEdges = CollectObstacleEdges(),
-                Buildings = avoidBuildings ? CollectBuildingFootprints(buildingClearance) : new List<CityBuildingFootprint>(),
-                ExistingRoads = CollectExistingOrdinaryRoads(),
-                PrefabInfos = CaptureTunnelPrefabs(),
+                ObstacleEdges = baseSnapshot.ObstacleEdges,
+                Buildings = BuildBuildingFootprints(baseSnapshot.RawBuildings, buildingClearance, avoidBuildings),
+                ExistingRoads = baseSnapshot.ExistingRoads,
+                PrefabInfos = baseSnapshot.PrefabInfos,
+                Terrain = baseSnapshot.Terrain,
+                Water = baseSnapshot.Water,
             };
+            StartCityPlanJob(planKey, inputs, request);
+            return null;
+        }
+
+        private static string CityPlanKey(Entity city, BridgeRequest request)
+        {
+            var builder = new StringBuilder();
+            builder.Append(city.Index).Append(':').Append(city.Version);
+            if (request.Query.Count > 0)
+            {
+                var keys = new List<string>(request.Query.Keys);
+                keys.Sort(StringComparer.OrdinalIgnoreCase);
+                foreach (string key in keys)
+                {
+                    builder.Append('|').Append(key.ToLowerInvariant()).Append('=')
+                        .Append(request.Query[key] ?? "");
+                }
+            }
+            return builder.ToString();
+        }
+
+        private bool TryAttachPlanWaiter(string key, BridgeRequest request)
+        {
+            lock (m_PlanGate)
+            {
+                if (!m_PlanJobs.TryGetValue(key, out CityPlanJob job))
+                {
+                    return false;
+                }
+                job.Waiters.Add(request);
+                request.OnCancel(() => CancelPlanWaiter(job, request));
+                return true;
+            }
+        }
+
+        private bool PlanQueueIsFull()
+        {
+            lock (m_PlanGate)
+            {
+                return m_PlanJobs.Count >= MaxPlanJobs;
+            }
+        }
+
+        private void StartCityPlanJob(string key, CityPlanInputs inputs, BridgeRequest request)
+        {
+            var job = new CityPlanJob { Key = key, Inputs = inputs };
+            int queued;
+            lock (m_PlanGate)
+            {
+                if (m_PlanJobs.TryGetValue(key, out CityPlanJob existing))
+                {
+                    existing.Waiters.Add(request);
+                    request.OnCancel(() => CancelPlanWaiter(existing, request));
+                    return;
+                }
+                job.Waiters.Add(request);
+                m_PlanJobs[key] = job;
+                queued = m_PlanJobs.Count;
+            }
+            request.OnCancel(() => CancelPlanWaiter(job, request));
+            Mod.Log.Info($"city-maker plan job queued (queued/active={queued})");
+            Task.Run(() => RunCityPlanJob(job));
+        }
+
+        private void CancelPlanWaiter(CityPlanJob job, BridgeRequest request)
+        {
+            lock (m_PlanGate)
+            {
+                job.Waiters.Remove(request);
+                if (!m_PlanJobs.TryGetValue(job.Key, out CityPlanJob current)
+                    || !ReferenceEquals(current, job))
+                {
+                    return;
+                }
+                if (job.Waiters.Count == 0)
+                {
+                    m_PlanJobs.Remove(job.Key);
+                    try
+                    {
+                        job.Cancellation.Cancel();
+                    }
+                    catch
+                    {
+                        // Cancellation token source may already be disposed/finished.
+                    }
+                }
+            }
+        }
+
+        private void RunCityPlanJob(CityPlanJob job)
+        {
+            bool acquired = false;
+            BridgeResponse response;
+            try
+            {
+                m_PlanSemaphore.Wait(job.Cancellation.Token);
+                acquired = true;
+                response = CompleteCityPlan(job.Inputs, job.Cancellation.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                Mod.Log.Info("city-maker plan job cancelled");
+                response = BridgeResponse.Error(503, "plan cancelled");
+            }
+            catch (Exception e)
+            {
+                response = BridgeResponse.Error(500, $"plan failed: {e.GetType().Name}: {e.Message}");
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    m_PlanSemaphore.Release();
+                }
+            }
+
+            List<BridgeRequest> waiters;
+            lock (m_PlanGate)
+            {
+                if (m_PlanJobs.TryGetValue(job.Key, out CityPlanJob current)
+                    && ReferenceEquals(current, job))
+                {
+                    m_PlanJobs.Remove(job.Key);
+                }
+                waiters = new List<BridgeRequest>(job.Waiters);
+                job.Waiters.Clear();
+            }
+            Mod.Log.Info($"city-maker plan job finished waiters={waiters.Count} status={response?.Status}");
+            foreach (BridgeRequest waiter in waiters)
+            {
+                waiter.Complete(response);
+            }
+        }
+
+        private CityPlanBaseSnapshot GetOrCapturePlanSnapshot(Entity city)
+        {
+            CityPlanBaseSnapshot cached = m_PlanSnapshot;
+            if (cached != null && m_PlanSnapshotCity == city && CanReusePlanSnapshot(cached))
+            {
+                Mod.Log.Info("city-maker plan snapshot reused (paused city snapshot)");
+                return cached;
+            }
+            CityPlanBaseSnapshot snapshot = CapturePlanSnapshot(city);
+            m_PlanSnapshot = snapshot;
+            m_PlanSnapshotCity = city;
+            Mod.Log.Info("city-maker plan snapshot captured");
+            return snapshot;
+        }
+
+        private bool CanReusePlanSnapshot(CityPlanBaseSnapshot snapshot)
+        {
+            if (UnityEngine.Time.realtimeSinceStartup - snapshot.CapturedAt > SnapshotReuseSeconds)
+            {
+                return false;
+            }
+            SimulationSystem simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
+            if (simulation == null || simulation.selectedSpeed > 0.001f)
+            {
+                return false;
+            }
+            if (PlacedRoadQuery.CalculateEntityCount() != snapshot.RoadCount)
+            {
+                return false;
+            }
+            if (PlacedBuildingQuery.CalculateEntityCount() != snapshot.BuildingCount)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        private CityPlanBaseSnapshot CapturePlanSnapshot(Entity city)
+        {
             TerrainSystem terrain = World.GetOrCreateSystemManaged<TerrainSystem>();
-            inputs.Terrain = TerrainSnapshot.Capture(terrain.GetHeightData());
             WaterSystem water = World.GetOrCreateSystemManaged<WaterSystem>();
             WaterSurfaceData<SurfaceWater> surface = water.GetSurfaceData(out JobHandle waterDeps);
             waterDeps.Complete();
-            inputs.Water = WaterDepthSnapshot.Capture(surface);
-
-            Task.Run(() =>
+            return new CityPlanBaseSnapshot
             {
-                BridgeResponse planResponse;
-                try
+                Terrain = TerrainSnapshot.Capture(terrain.GetHeightData()),
+                Water = WaterDepthSnapshot.Capture(surface),
+                ObstacleEdges = CollectObstacleEdges(),
+                RawBuildings = CollectBuildingFootprints(0f),
+                ExistingRoads = CollectExistingOrdinaryRoads(),
+                PrefabInfos = CaptureTunnelPrefabs(),
+                RoadCount = PlacedRoadQuery.CalculateEntityCount(),
+                BuildingCount = PlacedBuildingQuery.CalculateEntityCount(),
+                CapturedAt = UnityEngine.Time.realtimeSinceStartup,
+            };
+        }
+
+        private static List<CityBuildingFootprint> BuildBuildingFootprints(
+            List<CityBuildingFootprint> raw,
+            float clearance,
+            bool avoidBuildings)
+        {
+            var result = new List<CityBuildingFootprint>();
+            if (!avoidBuildings || raw == null)
+            {
+                return result;
+            }
+            result.Capacity = raw.Count;
+            foreach (CityBuildingFootprint building in raw)
+            {
+                result.Add(new CityBuildingFootprint
                 {
-                    planResponse = CompleteCityPlan(inputs);
-                }
-                catch (Exception e)
-                {
-                    planResponse = BridgeResponse.Error(500, $"plan failed: {e.GetType().Name}: {e.Message}");
-                }
-                request.Complete(planResponse);
-            });
-            return null;
+                    X = building.X,
+                    Z = building.Z,
+                    Radius = building.Radius + clearance,
+                });
+            }
+            return result;
+        }
+
+        internal void InvalidateCityPlanSnapshot()
+        {
+            m_PlanSnapshot = null;
+            m_PlanSnapshotCity = Entity.Null;
         }
 
         private Dictionary<string, TunnelPrefabInfo> CaptureTunnelPrefabs()
@@ -558,8 +801,17 @@ namespace CS2MCP
             return result;
         }
 
-        private BridgeResponse CompleteCityPlan(CityPlanInputs inputs)
+        private static void ThrowIfPlanCancelled(CancellationToken cancellationToken)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+        }
+
+        private BridgeResponse CompleteCityPlan(CityPlanInputs inputs, CancellationToken cancellationToken)
+        {
+            ThrowIfPlanCancelled(cancellationToken);
             const float mapHalf = 7168f;
             int primary = inputs.Primary;
             int secondary = inputs.Secondary;
@@ -602,6 +854,10 @@ namespace CS2MCP
             var queue = new Queue<int>();
             for (int iz = 0; iz < waterRes; iz++)
             {
+                if ((iz & 7) == 0)
+                {
+                    ThrowIfPlanCancelled(cancellationToken);
+                }
                 for (int ix = 0; ix < waterRes; ix++)
                 {
                     int startIndex = iz * waterRes + ix;
@@ -763,6 +1019,7 @@ namespace CS2MCP
             var horizontalRuns = new Dictionary<int, List<CityWaterRun>>();
             foreach (CityGridLine line in zLines)
             {
+                ThrowIfPlanCancelled(cancellationToken);
                 horizontalRuns[(int)line.Coord] = BuildWaterRuns(
                     surface, waterDepth, maxWaterWidth, sampleStep, minX, maxX, line.Coord, true,
                     waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical,
@@ -771,6 +1028,7 @@ namespace CS2MCP
             var verticalRuns = new Dictionary<int, List<CityWaterRun>>();
             foreach (CityGridLine line in xLines)
             {
+                ThrowIfPlanCancelled(cancellationToken);
                 verticalRuns[(int)line.Coord] = BuildWaterRuns(
                     surface, waterDepth, maxWaterWidth, sampleStep, minZ, maxZ, line.Coord, false,
                     waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical,
@@ -782,6 +1040,7 @@ namespace CS2MCP
             var candidates = new List<CityCrossingCandidate>();
             for (int j = 0; j < zLines.Count; j++)
             {
+                ThrowIfPlanCancelled(cancellationToken);
                 CityGridLine line = zLines[j];
                 List<CityWaterRun> runs = horizontalRuns[(int)line.Coord];
                 for (int i = 0; i < xLines.Count - 1; i++)
@@ -796,6 +1055,7 @@ namespace CS2MCP
             }
             for (int i = 0; i < xLines.Count; i++)
             {
+                ThrowIfPlanCancelled(cancellationToken);
                 CityGridLine line = xLines[i];
                 List<CityWaterRun> runs = verticalRuns[(int)line.Coord];
                 for (int j = 0; j < zLines.Count - 1; j++)
@@ -929,6 +1189,7 @@ namespace CS2MCP
             var tunnelFailureCombos = new SortedDictionary<string, int>();
             for (int selectedIndex = 0; selectedIndex < selectedRecords.Count; selectedIndex++)
             {
+                ThrowIfPlanCancelled(cancellationToken);
                 CityCrossingCandidate crossing = selectedRecords[selectedIndex];
                 if (edges[crossing.EdgeId].TunnelReplaced)
                 {
@@ -1098,7 +1359,7 @@ namespace CS2MCP
                         RoadHalfWidthOf(crossingEdge.Level) + MaxRoadHalfWidth + 12f);
                     TunnelPlanData tp = ComputeTunnelPlan(
                         crossingEdge.Prefab, rx1, rz1, rx2, rz2, tunnelOptions, obstacleEdges,
-                        heightData, surface, prefabInfos);
+                        heightData, surface, prefabInfos, cancellationToken);
                     if (tp.ErrorCode != 0)
                     {
                         lastReason = tp.Error;

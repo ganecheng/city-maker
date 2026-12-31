@@ -10,6 +10,58 @@ namespace CS2MCP
     /// </summary>
     internal static class AtomicFile
     {
+        /// <summary>
+        /// Restores the main file from a validated .bak copy without moving the
+        /// corrupt main file over the good backup (it is kept as .corrupt).
+        /// </summary>
+        public static bool HealFromBackup(string path)
+        {
+            string backup = path + ".bak";
+            if (!File.Exists(backup))
+            {
+                return false;
+            }
+            string temp = path + ".heal";
+            string corrupt = path + ".corrupt";
+            try
+            {
+                File.Copy(backup, temp, true);
+                if (File.Exists(path))
+                {
+                    try
+                    {
+                        File.Replace(temp, path, corrupt, true);
+                    }
+                    catch (PlatformNotSupportedException)
+                    {
+                        File.Copy(path, corrupt, true);
+                        File.Delete(path);
+                        File.Move(temp, path);
+                    }
+                }
+                else
+                {
+                    File.Move(temp, path);
+                }
+                return true;
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(temp))
+                    {
+                        File.Delete(temp);
+                    }
+                }
+                catch
+                {
+                    // Best-effort cleanup only.
+                }
+                return false;
+            }
+        }
+
         public static void WriteAllText(string path, string contents)
         {
             string directory = Path.GetDirectoryName(path);

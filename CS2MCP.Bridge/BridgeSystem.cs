@@ -149,6 +149,10 @@ namespace CS2MCP
                     continue;
                 }
                 handled++;
+                if (HttpBridgeServer.IsMutatingPath(request.Path))
+                {
+                    m_Handlers.InvalidateCityPlanSnapshot();
+                }
                 BridgeResponse response;
                 try
                 {

@@ -24,6 +24,8 @@ namespace CS2MCP
         public DateTime? ExpiresUtc;
 
         private volatile bool m_Cancelled;
+        private readonly object m_CancelLock = new object();
+        private Action m_OnCancel;
 
         private readonly TaskCompletionSource<BridgeResponse> m_Completion =
             new TaskCompletionSource<BridgeResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,9 +37,59 @@ namespace CS2MCP
         /// </summary>
         public bool IsExpired => m_Cancelled || (ExpiresUtc.HasValue && DateTime.UtcNow >= ExpiresUtc.Value);
 
+        public void OnCancel(Action callback)
+        {
+            if (callback == null)
+            {
+                return;
+            }
+            bool runNow = false;
+            lock (m_CancelLock)
+            {
+                if (m_Cancelled)
+                {
+                    runNow = true;
+                }
+                else
+                {
+                    m_OnCancel += callback;
+                }
+            }
+            if (runNow)
+            {
+                SafeInvoke(callback);
+            }
+        }
+
         public void Cancel()
         {
-            m_Cancelled = true;
+            Action callback;
+            lock (m_CancelLock)
+            {
+                if (m_Cancelled)
+                {
+                    return;
+                }
+                m_Cancelled = true;
+                callback = m_OnCancel;
+                m_OnCancel = null;
+            }
+            if (callback != null)
+            {
+                SafeInvoke(callback);
+            }
+        }
+
+        private static void SafeInvoke(Action callback)
+        {
+            try
+            {
+                callback();
+            }
+            catch
+            {
+                // Cancellation callbacks are best-effort; never break request teardown.
+            }
         }
 
         public bool TryGetInt(string key, out int value)

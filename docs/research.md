@@ -1529,3 +1529,43 @@ C#）：
 - **实机验证**：UITest12 正常规划/生成与账本；UITest13 损坏账本返回 409 并置
   `ledgerCorrupt=true`；UITest14 主账本损坏但 `.bak` 有效时自动恢复并读出 `demolished=1`。
   测试 ledger 已清理，游戏/Steam 已关闭并还原设置。
+
+## 51. 异步规划 single-flight/取消/快照复用与持久化 fail-closed 补全（2026-12-31）
+
+- **异步规划单飞、取消与快照复用**（`RequestHandlers.CityPlan.cs` / `BridgeRequest.cs`）：
+  - `PlanCity` 以 `城市实体 + 排序查询参数` 生成 key；相同 key 的并发请求合并到同一个
+    `CityPlanJob`（同一响应广播给全部 waiter），不再重复采集快照或重复计算。
+  - 最多允许 4 个 plan job（活动+排队）；后台计算用 `SemaphoreSlim(1,1)` 串行化，避免
+    多份完整规划同时争抢 CPU。队列满返回 503 `plan queue is full; retry later`。
+  - `CityPlanBaseSnapshot` 复用主线程采集的地形/水域/障碍/既有道路/raw 建筑/prefab 快照：
+    仅当同一城市实体、**模拟处于暂停**（`selectedSpeed <= 0.001`）、10 秒内、已放置道路/
+    建筑数量未变且无桥接变更时复用（日志 `plan snapshot reused`）；桥接 mutating 请求、
+    游戏加载与 StartBuildInternal 均主动失效快照缓存。
+  - `BridgeRequest.OnCancel` 注册回调；`HttpBridgeServer` 超时或 `CityMakerBuildSystem.Stop`
+    取消 waiter，最后一个 waiter 取消时触发 `CancellationTokenSource.Cancel()`；规划在
+    水域 mask、逐行网格构建、水域 run、路口候选、零件生成与 `ComputeTunnelPlan` 采样/
+    障碍循环中检查取消并快速退出（日志 `plan job cancelled`）。
+- **配置/账本完整 fail-closed**（`AtomicFile.cs` / `CityMakerConfig.cs` /
+  `CityMakerBuildSystem.cs` / `cityMakerTopLeft.tsx`）：
+  - 新增 `AtomicFile.HealFromBackup`：从已验证 `.bak` 恢复主文件并保留原损坏文件为
+    `.corrupt`，不再让后续 `File.Replace` 把损坏主文件覆盖成 `.bak`。
+  - `CityMakerConfig.Load`：备份恢复后自动 Heal；无可用备份的损坏配置隔离为
+    `config.json.corrupt` 并使用默认值，记录 `LastIssue` → 状态 `configIssue` / 面板提示。
+  - `SaveLedger` 失败记录 `m_LedgerSaveError`、状态 `ledgerSaveError` 并阻止后续
+    `Start`；成功写回后清除。UI 面板对 `ledgerSaveError` 显示提示并禁用开始。
+  - 账本损坏/备份恢复同样使用 `HealFromBackup` 并保留 `.corrupt` 证据。
+- **回归测试**（`tests/P0RegressionTests.cs` / `tests/bridge-regressions.ps1`）：
+  - 测试增至 **12 + 35** 项：新增 `OnCancel` 回调（重复 Cancel 只触发一次、Cancelled
+    后注册立即执行）、异步 worker 完成唤醒等待者、`AtomicFile.HealFromBackup`
+    （主恢复/.bak 保留/.corrupt 保留/.heal 清理/无备份返回 false）。
+- **实机验证（UITest20，Plains）**：
+  - 暂停模拟后两个并发相同 `/plan/city?pieces=true&limit=1` 均 200/`pieceTotal=3102`，
+    日志只有一个 `plan job queued` 与 `finished waiters=2`；
+  - 紧接着不同查询 `/plan/city?pieces=true` 命中 `plan snapshot reused`，2.0s 返回同结果；
+  - `POST /citymaker/start` 0.04s 返回 `planning`，立即 `POST /citymaker/stop` 后日志
+    `plan job cancelled` + `finished waiters=0 status=503`，状态 `cancelled`；
+  - 损坏 `config.json`（移除 `.bak`）调用 `/plan/city` 后主文件被隔离为
+    `config.json.corrupt`，`/citymaker/status` 返回 `configIssue`；随后恢复原配置；
+  - 将 `ledger-UITest20.json` 设为只读后完成生成 3102 段，状态显示
+    `ledgerSaveError=UnauthorizedAccessException...`，再次 `/citymaker/start` 返回 409。
+    测试文件已清理，游戏/Steam 已关闭并还原设置。

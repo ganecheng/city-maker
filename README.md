@@ -19,9 +19,12 @@ Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到
 - **自动暂停与异步规划**：点击开始后先暂停模拟并立即进入“规划中”，规划在后台线程基于
   主线程采集的地形/水域/既有路网快照计算，完成后回到主线程提交；规划失败或异常会恢复
   原速度。面板状态只在状态变化或运行中按 10 Hz 节流推送（不含 API 用的完整规划对象）。
+  `/plan/city` 采用 single-flight（相同请求合并为一个任务、最多 4 个排队任务、后台
+  计算并发 1），暂停期间可复用城市快照；Start/HTTP 超时会取消后台规划检查点。
 - **持久化安全**：`config.json` 与 `ledger-<city>.json` 采用临时文件 + 原子替换 + `.bak`
-  备份；主文件损坏时尝试从 `.bak` 恢复，账本仍不可读时进入 fail-closed，阻止该城市再次
-  生成并在面板显示“账本损坏”。
+  备份；主文件损坏时尝试从 `.bak` 恢复并保留损坏文件为 `.corrupt`（无备份的损坏配置会
+  隔离为 `.corrupt` 后使用默认值并显示 `configIssue`），账本仍不可读时进入 fail-closed，
+  阻止该城市再次生成；账本保存失败会进入 `ledgerSaveError` 并阻止再次生成。
 - **CM 面板**：左上角 CM 按钮打开精简面板，只保留状态、进度、开始/停止、失败摘要与
   少量常用按钮；阶段/进度/消息等状态文字尽量单行显示。
 - **参数配置**：规划参数已迁移到游戏原生 **选项 → city-maker** 菜单（`ModSetting`
@@ -59,8 +62,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 - 停用模组：把 `Mods\CityMaker` 重命名为 `.CityMaker`
 - 开发模式（只加载本地 Mod、调试显示设置备份恢复）见 `scripts\launch-game.ps1`
 - 回归测试：`pwsh -NoProfile -ExecutionPolicy Bypass -File tests\bridge-regressions.ps1`
-  （覆盖 `GridPlanValidation` 12 项与 P0 网格上限/请求过期/原子写 24 项检查；
-  Windows PowerShell 5.1 不支持源码中的 C# 语法，请使用 PowerShell 7）
+  （覆盖 `GridPlanValidation` 12 项与 P0/P1 网格上限、请求过期/取消回调、异步完成、
+  原子写与 `.bak` 恢复 35 项检查；Windows PowerShell 5.1 不支持源码中的 C# 语法，
+  请使用 PowerShell 7）
 
 ## 使用
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Colossal.Mathematics;
 using Game.Prefabs;
 using Game.Simulation;
@@ -389,8 +390,13 @@ namespace CS2MCP
             List<ObstacleEdge> obstacleEdges,
             TerrainSnapshot terrainSnapshot = null,
             WaterDepthSnapshot waterSnapshot = null,
-            Dictionary<string, TunnelPrefabInfo> prefabInfos = null)
+            Dictionary<string, TunnelPrefabInfo> prefabInfos = null,
+            CancellationToken cancellationToken = default)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
             var plan = new TunnelPlanData
             {
                 PrefabName = prefabName,
@@ -499,6 +505,10 @@ namespace CS2MCP
             {
                 for (int i = 0; i < sampleCount; i++)
                 {
+                    if ((i & 63) == 0 && cancellationToken.IsCancellationRequested)
+                    {
+                        throw new OperationCanceledException(cancellationToken);
+                    }
                     float s = i * step;
                     float2 p = a + dir * s;
                     heights[i] = terrainSnapshot.SampleHeight(new float3(p.x, 0f, p.y));
@@ -522,6 +532,10 @@ namespace CS2MCP
             {
                 for (int i = 0; i < sampleCount; i++)
                 {
+                    if ((i & 63) == 0 && cancellationToken.IsCancellationRequested)
+                    {
+                        throw new OperationCanceledException(cancellationToken);
+                    }
                     float s = i * step;
                     float2 p = a + dir * s;
                     float waterDepth = waterSnapshot.SampleDepth(new float3(p.x, 0f, p.y));
@@ -572,8 +586,13 @@ namespace CS2MCP
             float2 routeVec = b - a;
             List<ObstacleEdge> edges = obstacleEdges
                 ?? (terrainSnapshot != null ? new List<ObstacleEdge>() : CollectObstacleEdges());
+            int obstacleIndex = 0;
             foreach (ObstacleEdge edge in edges)
             {
+                if ((obstacleIndex++ & 31) == 0 && cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
                 float2 prev = MathUtils.Position(edge.Bezier, 0f).xz;
                 for (int k = 1; k <= subSegments; k++)
                 {

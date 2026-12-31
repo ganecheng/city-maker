@@ -49,6 +49,7 @@ namespace CS2MCP
         private string m_LedgerCity;
         private bool m_LedgerCorrupt;
         private string m_LedgerCorruptReason = "";
+        private string m_LedgerSaveError = "";
         private JArray m_Failures = new JArray();
         private JArray m_DemolishedRoads = new JArray();
         private JObject m_PendingDemolitionRecord;
@@ -120,6 +121,7 @@ namespace CS2MCP
             m_LedgerCity = null;
             m_LedgerCorrupt = false;
             m_LedgerCorruptReason = "";
+            m_LedgerSaveError = "";
             m_Failures = new JArray();
             m_DemolishedRoads = new JArray();
             m_PendingDemolitionRecord = null;
@@ -132,6 +134,7 @@ namespace CS2MCP
             m_LastBuilt = 0;
             m_LastFailed = 0;
             ResetBatchState();
+            GetHandlers()?.InvalidateCityPlanSnapshot();
             NotifyStatusChanged();
         }
 
@@ -255,6 +258,7 @@ namespace CS2MCP
             m_DemolishedRoads = new JArray();
             m_LedgerCorrupt = false;
             m_LedgerCorruptReason = "";
+            m_LedgerSaveError = "";
             string path = GetLedgerPath(cityName);
             string backupPath = path + ".bak";
             if (!File.Exists(path) && !File.Exists(backupPath))
@@ -282,7 +286,9 @@ namespace CS2MCP
                     {
                         if (i > 0)
                         {
-                            Mod.Log.Warn($"city-maker ledger for '{cityName}' recovered from .bak backup");
+                            bool healed = AtomicFile.HealFromBackup(path);
+                            Mod.Log.Warn(
+                                $"city-maker ledger for '{cityName}' recovered from .bak backup healed={healed}");
                         }
                         Mod.Log.Info(
                             $"city-maker ledger loaded for '{cityName}': {m_Ledger.Count} roads, " +
@@ -450,9 +456,16 @@ namespace CS2MCP
                 root["demolished"] = m_DemolishedRoads;
                 string path = GetLedgerPath(m_LedgerCity);
                 AtomicFile.WriteAllText(path, root.ToString(Newtonsoft.Json.Formatting.None));
+                if (!string.IsNullOrEmpty(m_LedgerSaveError))
+                {
+                    m_LedgerSaveError = "";
+                    NotifyStatusChanged();
+                }
             }
             catch (Exception e)
             {
+                m_LedgerSaveError = $"{e.GetType().Name}: {e.Message}";
+                NotifyStatusChanged();
                 Mod.Log.Warn($"city-maker ledger save failed for '{m_LedgerCity}': {e.GetType().Name}: {e.Message}");
             }
         }
@@ -483,6 +496,11 @@ namespace CS2MCP
             if (m_LedgerCorrupt)
             {
                 error = $"当前城市账本损坏，已阻止生成：{m_LedgerCorruptReason}";
+                return false;
+            }
+            if (!string.IsNullOrEmpty(m_LedgerSaveError))
+            {
+                error = $"当前城市账本保存失败，已阻止生成：{m_LedgerSaveError}";
                 return false;
             }
             if (BatchActive || m_PlanRequest != null || m_DemolitionJob != null
@@ -592,9 +610,12 @@ namespace CS2MCP
             }
             if (response != null)
             {
+                m_Handlers.InvalidateCityPlanSnapshot();
                 return CompletePlanning(response, out error);
             }
             // PlanCity captures ECS data on this thread and finishes on a worker.
+            // Drop the cached snapshot immediately so later edits cannot reuse it.
+            m_Handlers.InvalidateCityPlanSnapshot();
             m_PlanRequest = request;
             return true;
         }
@@ -1180,6 +1201,8 @@ namespace CS2MCP
                 ["demolished"] = m_DemolishedRoads.Count,
                 ["ledgerCorrupt"] = m_LedgerCorrupt,
                 ["ledgerCorruptReason"] = m_LedgerCorrupt ? (m_LedgerCorruptReason ?? "") : "",
+                ["ledgerSaveError"] = m_LedgerSaveError ?? "",
+                ["configIssue"] = CityMakerConfig.LastIssue ?? "",
                 ["failures"] = failures,
             };
             if (includePlan)

@@ -35,6 +35,9 @@ Add-Type -Path @(
     'System.Runtime.dll',
     'System.Collections.dll',
     'System.Text.Encoding.Extensions.dll',
+    'System.Threading.dll',
+    'System.Threading.Thread.dll',
+    'System.Threading.Tasks.dll',
     'System.Private.CoreLib.dll'
 )
 

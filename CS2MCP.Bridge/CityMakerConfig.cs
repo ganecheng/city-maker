@@ -13,6 +13,7 @@ namespace CS2MCP
     public sealed class CityMakerConfig
     {
         public const int CurrentVersion = 10;
+        public static string LastIssue { get; private set; } = "";
 
         public int Primary = 800;
         public int Secondary = 400;
@@ -140,9 +141,9 @@ namespace CS2MCP
         public static CityMakerConfig Load()
         {
             CityMakerConfig config = new CityMakerConfig();
+            string path = ConfigPath;
             try
             {
-                string path = ConfigPath;
                 if (!File.Exists(path))
                 {
                     config.Save();
@@ -171,7 +172,11 @@ namespace CS2MCP
                             $"config and backup unreadable: {mainError.Message} / {backupError.Message}");
                     }
                     recoveredFromBackup = true;
-                    Mod.Log.Warn("city-maker config recovered from .bak backup");
+                    bool healed = AtomicFile.HealFromBackup(path);
+                    LastIssue = healed
+                        ? "config.json 损坏，已从 .bak 恢复（原文件保留为 .corrupt）"
+                        : "config.json 损坏，已从 .bak 读取但写回失败";
+                    Mod.Log.Warn("city-maker config recovered from .bak backup healer=" + healed);
                 }
                 int version = ReadInt(parsed, "version", 0);
                 // Run migrations against the raw values first; sanitizing before
@@ -273,9 +278,46 @@ namespace CS2MCP
             }
             catch (Exception e)
             {
+                LastIssue = $"config.json 读取失败，已隔离为 .corrupt 并使用默认值：{e.Message}";
+                QuarantineFile(path);
                 Mod.Log.Warn($"city-maker config load failed: {e.GetType().Name}: {e.Message}");
             }
             return config;
+        }
+
+        private static void QuarantineFile(string path)
+        {
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    return;
+                }
+                string corrupt = path + ".corrupt";
+                try
+                {
+                    if (File.Exists(corrupt))
+                    {
+                        File.Delete(corrupt);
+                    }
+                    File.Move(path, corrupt);
+                }
+                catch
+                {
+                    try
+                    {
+                        File.Copy(path, corrupt, true);
+                    }
+                    catch
+                    {
+                        // Best-effort preservation; the original error is already logged.
+                    }
+                }
+            }
+            catch
+            {
+                // Best-effort quarantine only.
+            }
         }
 
         public void Save()
@@ -287,6 +329,7 @@ namespace CS2MCP
             }
             catch (Exception e)
             {
+                LastIssue = $"config.json 保存失败：{e.GetType().Name}: {e.Message}";
                 Mod.Log.Warn($"city-maker config save failed: {e.GetType().Name}: {e.Message}");
             }
         }

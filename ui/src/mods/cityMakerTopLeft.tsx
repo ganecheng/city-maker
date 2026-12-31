@@ -18,6 +18,8 @@ const PANEL_STATE = bindValue<string>(
     demolished: 0,
     ledgerCorrupt: false,
     ledgerCorruptReason: "",
+    ledgerSaveError: "",
+    configIssue: "",
     failures: [],
   }),
 );
@@ -43,6 +45,8 @@ interface PanelState {
   demolished: number;
   ledgerCorrupt: boolean;
   ledgerCorruptReason: string;
+  ledgerSaveError: string;
+  configIssue: string;
   failures: FailureItem[];
 }
 
@@ -71,6 +75,8 @@ const EMPTY_STATE: PanelState = {
   demolished: 0,
   ledgerCorrupt: false,
   ledgerCorruptReason: "",
+  ledgerSaveError: "",
+  configIssue: "",
   failures: [],
 };
 
@@ -99,6 +105,8 @@ function parsePanelState(raw: string): PanelState {
       demolished: Number(parsed.demolished ?? 0),
       ledgerCorrupt: Boolean(parsed.ledgerCorrupt),
       ledgerCorruptReason: String(parsed.ledgerCorruptReason ?? ""),
+      ledgerSaveError: String(parsed.ledgerSaveError ?? ""),
+      configIssue: String(parsed.configIssue ?? ""),
       failures,
     };
   } catch {
@@ -174,12 +182,26 @@ export const CityMakerTopLeft = () => {
                 </div>
               </Tooltip>
             )}
+            {state.ledgerSaveError && (
+              <Tooltip tooltip={state.ledgerSaveError} direction="down">
+                <div className={styles.singleLine + " " + styles.failureItem}>
+                  账本保存失败，已阻止再次生成
+                </div>
+              </Tooltip>
+            )}
+            {state.configIssue && (
+              <Tooltip tooltip={state.configIssue} direction="down">
+                <div className={styles.singleLine + " " + styles.failureItem}>
+                  配置异常：{state.configIssue}
+                </div>
+              </Tooltip>
+            )}
 
             <div className={styles.actions}>
               <Button
                 className={styles.actionButton}
                 variant="primary"
-                disabled={busy || state.ledger > 0 || state.ledgerCorrupt}
+                disabled={busy || state.ledger > 0 || state.ledgerCorrupt || Boolean(state.ledgerSaveError)}
                 onSelect={() => trigger("CityMaker", "start", "")}
                 tooltipLabel="开始全图规划并生成道路"
               >

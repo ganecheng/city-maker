@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 
 namespace CS2MCP
 {
@@ -42,6 +43,28 @@ namespace CS2MCP
             check(pending.IsCompleted && pending.Result != null && pending.Result.Status == 400, "complete records response");
             check(pending.WaitForResponse(100) != null, "completed response returned immediately");
 
+            // Async completion + cancel callbacks (simulates waiter/timeout teardown).
+            int cancelCallbacks = 0;
+            var cancellable = new BridgeRequest();
+            cancellable.OnCancel(() => cancelCallbacks++);
+            cancellable.Cancel();
+            cancellable.Cancel();
+            check(cancelCallbacks == 1, "cancel callback runs exactly once");
+            var lateCancel = new BridgeRequest();
+            lateCancel.Cancel();
+            bool lateCallback = false;
+            lateCancel.OnCancel(() => lateCallback = true);
+            check(lateCallback, "cancel callback registered after cancellation runs immediately");
+            var asyncRequest = new BridgeRequest();
+            Task completion = Task.Run(() =>
+            {
+                System.Threading.Thread.Sleep(20);
+                asyncRequest.Complete(BridgeResponse.Error(200, "async-done"));
+            });
+            BridgeResponse asyncResponse = asyncRequest.WaitForResponse(2000);
+            check(asyncResponse != null && asyncResponse.Status == 200, "async worker completion unblocks waiter");
+            check(completion.Wait(2000), "async completion task finished");
+
             // P0 atomic config/ledger writes keep the previous good copy.
             string dir = Path.Combine(Path.GetTempPath(), "city-maker-p0-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
@@ -56,6 +79,17 @@ namespace CS2MCP
                 check(File.ReadAllText(path + ".bak") == "v1", "previous good copy kept as .bak");
                 check(!File.Exists(path + ".tmp"), "temp file cleaned after replace");
                 check(!File.Exists(Path.Combine(dir, "state.json.tmp")), "no leftover temp file");
+
+                // Recovery path: corrupt main is quarantined, .bak heals main, .bak stays intact.
+                AtomicFile.WriteAllText(path, "v3");
+                check(File.ReadAllText(path) == "v3" && File.ReadAllText(path + ".bak") == "v2", "third write rotates backup");
+                File.WriteAllText(path, "corrupt");
+                check(AtomicFile.HealFromBackup(path), "heal from backup succeeds");
+                check(File.ReadAllText(path) == "v2", "main healed from .bak");
+                check(File.ReadAllText(path + ".bak") == "v2", "good backup preserved during heal");
+                check(File.ReadAllText(path + ".corrupt") == "corrupt", "corrupt main quarantined as .corrupt");
+                check(!File.Exists(path + ".heal"), "heal temp file cleaned");
+                check(!AtomicFile.HealFromBackup(Path.Combine(dir, "missing.json")), "heal without backup returns false");
             }
             finally
             {
