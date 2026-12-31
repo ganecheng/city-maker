@@ -1351,3 +1351,16 @@ C#）：
     隧道方案（23 river）增至 78 条（22 条 `bigWater` 下穿成功），全图 3102/3102 建成；
   - 2D 近邻节点告警 66 对（均来自加宽后隧道/坡道节点的二维近邻，非构建失败）。
 - 收尾：测试 ledger 已清理，游戏/Steam 已关闭、设置已还原。
+
+## 45. CM 面板按 UI 指南重构（2026-12-31）
+
+- 按 `docs/ui-guide.md` 将左上角 CM 面板改为 `cs2/ui` 原生组件：`Button`（round 入口、
+  flat 开关、primary/默认操作按钮）、`Panel`（可拖拽、标题栏与关闭按钮）、`Scrollable`
+  （纵向滚动）、`InfoRow`（状态/进度/规划统计行）、`InfoSectionFoldout`（规划统计、
+  失败原因、参数设置折叠区）、`Tooltip`（说明与提示；移除 `title` 属性）。
+- 开关改用 `Button variant="flat" selected={...}`；规划统计新增显示岸线大水域候选、
+  拆除挡路道路数；`demolish` 阶段有独立标签。
+- `cityMakerTopLeft.module.scss` 全部 `rem` 改为 `px`，移除 Gameface 不支持的
+  `grid-template-columns: 1fr`（改为纵向 flex），输出 CSS 无 `rem`/`inset`/`flex-flow`。
+- `ui/package.json` / lock 将 `sass` 锁定为 **1.78.0**（防高版本 CSS Color 4 语法）；
+  构建通过（`scripts/build.ps1 -SkipMcp`），实机加载 `Player.log` 无 UI/CSS 解析告警。
