@@ -84,7 +84,10 @@ const Checkbox = getModule(
   的圆角矩形图标样式）+ `Panel`；内容为阶段/进度行、进度条、成功/失败、已建路段、
   单行消息（Tooltip）、开始生成/停止按钮、Options 提示、失败摘要 `PanelFoldout`
   （最多 3 条）；发生拆除时额外显示一行“已拆道路”计数，数据来自账本/状态的
-  `demolished` 字段。
+  `demolished` 字段；账本损坏（`ledgerCorrupt`）时显示错误提示并禁用开始按钮。
+- 状态推送：`CityMakerUISystem` 使用 `PanelStateJson()` 精简快照（不含 `plan`，失败
+  只带前 3 条），状态变化时立即推送，任务运行中每 6 帧（约 10 Hz）节流推送；
+  `StatusJson()` 的完整快照仅供 HTTP `/citymaker/*` 接口使用。
 - `ui/src/mods/cityMakerTopLeft.module.scss`：上述 rem 与游戏变量样式。
 - `CS2MCP.Bridge/CityMakerUISystem.cs`：只暴露 `panelState` 值绑定与 `start` / `stop`
   触发，不再承载配置表单。

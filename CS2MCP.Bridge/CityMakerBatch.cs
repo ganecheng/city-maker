@@ -140,6 +140,7 @@ namespace CS2MCP
             m_LastFailed = 0;
             m_State = "running";
             m_Message = $"准备批量提交：共 {m_BatchTotal} 段";
+            NotifyStatusChanged();
             Mod.Log.Info($"city-maker batch prepared: {m_BatchTotal} pieces (query plan)");
         }
 
@@ -519,6 +520,7 @@ namespace CS2MCP
                 ? $"已停止（批量已应用）：成功 {built} 段，失败 {failed} 段"
                 : $"完成：成功 {built} 段，失败 {failed} 段";
             Mod.Log.Info($"city-maker batch finished: built={built} failed={failed} ledger={m_Ledger.Count}");
+            NotifyStatusChanged();
             RestoreSimulation();
         }
 
@@ -533,6 +535,7 @@ namespace CS2MCP
             m_LastBuilt = 0;
             m_LastFailed = m_BatchTotal;
             m_Job = null;
+            NotifyStatusChanged();
             RestoreSimulation();
         }
 

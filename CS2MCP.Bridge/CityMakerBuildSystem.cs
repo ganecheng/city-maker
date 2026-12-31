@@ -35,6 +35,8 @@ namespace CS2MCP
 
         private GridJob m_Job;
         private GridJob m_DemolitionJob;
+        private BridgeRequest m_PlanRequest;
+        private string m_PlanQuery = "";
         private JArray m_PendingDemolitions;
         private int m_DemolitionIndex;
         private int m_DemolitionWaitFrames;
@@ -45,9 +47,12 @@ namespace CS2MCP
         private readonly List<Entity> m_Ledger = new List<Entity>();
         private readonly HashSet<Entity> m_LedgerSet = new HashSet<Entity>();
         private string m_LedgerCity;
+        private bool m_LedgerCorrupt;
+        private string m_LedgerCorruptReason = "";
         private JArray m_Failures = new JArray();
         private JArray m_DemolishedRoads = new JArray();
         private JObject m_PendingDemolitionRecord;
+        private int m_StatusRevision;
 
         private string m_State = "idle";
         private string m_Message = "空闲";
@@ -80,12 +85,32 @@ namespace CS2MCP
             InitializeBatch();
         }
 
+        public bool IsBusy =>
+            m_PlanRequest != null
+            || m_State == "planning"
+            || m_State == "running"
+            || m_State == "stopping"
+            || BatchActive
+            || m_DemolitionJob != null;
+
+        public int StatusRevision => m_StatusRevision;
+
+        private void NotifyStatusChanged()
+        {
+            unchecked
+            {
+                m_StatusRevision++;
+            }
+        }
+
         [Preserve]
         protected override void OnGameLoadingComplete(Purpose purpose, GameMode mode)
         {
             base.OnGameLoadingComplete(purpose, mode);
             m_Job = null;
             m_DemolitionJob = null;
+            m_PlanRequest = null;
+            m_PlanQuery = "";
             m_PendingDemolitions = null;
             m_DemolitionIndex = 0;
             m_DemolitionWaitFrames = 0;
@@ -93,6 +118,8 @@ namespace CS2MCP
             m_Ledger.Clear();
             m_LedgerSet.Clear();
             m_LedgerCity = null;
+            m_LedgerCorrupt = false;
+            m_LedgerCorruptReason = "";
             m_Failures = new JArray();
             m_DemolishedRoads = new JArray();
             m_PendingDemolitionRecord = null;
@@ -105,6 +132,7 @@ namespace CS2MCP
             m_LastBuilt = 0;
             m_LastFailed = 0;
             ResetBatchState();
+            NotifyStatusChanged();
         }
 
         private RequestHandlers GetHandlers()
@@ -225,57 +253,133 @@ namespace CS2MCP
             m_Ledger.Clear();
             m_LedgerSet.Clear();
             m_DemolishedRoads = new JArray();
+            m_LedgerCorrupt = false;
+            m_LedgerCorruptReason = "";
             string path = GetLedgerPath(cityName);
-            if (!File.Exists(path))
+            string backupPath = path + ".bak";
+            if (!File.Exists(path) && !File.Exists(backupPath))
             {
+                NotifyStatusChanged();
                 return;
             }
-            try
+
+            string[] candidates = { path, backupPath };
+            Exception lastError = null;
+            for (int i = 0; i < candidates.Length; i++)
             {
-                JObject root = JObject.Parse(File.ReadAllText(path));
-                m_DemolishedRoads = root["demolished"] as JArray ?? new JArray();
-                JArray roads = root["roads"] as JArray;
-                if (roads == null || roads.Count == 0)
+                string candidate = candidates[i];
+                if (!File.Exists(candidate))
                 {
-                    if (m_DemolishedRoads.Count > 0)
-                    {
-                        Mod.Log.Info($"city-maker ledger loaded for '{cityName}': 0 roads, {m_DemolishedRoads.Count} demolished");
-                    }
-                    return;
+                    continue;
                 }
-                var byFingerprint = new Dictionary<string, Entity>();
-                using (NativeArray<Entity> entities = m_RoadEdgeQuery.ToEntityArray(Allocator.Temp))
+                m_Ledger.Clear();
+                m_LedgerSet.Clear();
+                m_DemolishedRoads = new JArray();
+                try
                 {
-                    foreach (Entity entity in entities)
+                    JObject root = JObject.Parse(File.ReadAllText(candidate));
+                    if (TryApplyLedgerRoot(root, cityName, out int malformed) && malformed == 0)
                     {
-                        if (!EntityManager.HasComponent<Curve>(entity))
+                        if (i > 0)
                         {
-                            continue;
+                            Mod.Log.Warn($"city-maker ledger for '{cityName}' recovered from .bak backup");
                         }
-                        string prefab = GetRoadPrefabName(entity);
-                        if (string.IsNullOrEmpty(prefab))
-                        {
-                            continue;
-                        }
-                        Bezier4x3 bezier = EntityManager.GetComponentData<Curve>(entity).m_Bezier;
-                        string key = RoadFingerprint(prefab, bezier.a.x, bezier.a.z, bezier.d.x, bezier.d.z);
-                        if (!byFingerprint.ContainsKey(key))
-                        {
-                            byFingerprint[key] = entity;
-                        }
+                        Mod.Log.Info(
+                            $"city-maker ledger loaded for '{cityName}': {m_Ledger.Count} roads, " +
+                            $"{m_DemolishedRoads.Count} demolished");
+                        NotifyStatusChanged();
+                        return;
+                    }
+                    lastError = new InvalidDataException(
+                        $"malformed ledger entries: {malformed}");
+                }
+                catch (Exception e)
+                {
+                    lastError = e;
+                }
+            }
+
+            m_Ledger.Clear();
+            m_LedgerSet.Clear();
+            m_DemolishedRoads = new JArray();
+            m_LedgerCorrupt = true;
+            m_LedgerCorruptReason = lastError != null
+                ? $"{lastError.GetType().Name}: {lastError.Message}"
+                : "unreadable ledger";
+            Mod.Log.Warn(
+                $"city-maker ledger corrupt for '{cityName}': {m_LedgerCorruptReason}; " +
+                "generation blocked. Inspect or move the ledger/.bak files to continue.");
+            NotifyStatusChanged();
+        }
+
+        private bool TryApplyLedgerRoot(JObject root, string cityName, out int malformed)
+        {
+            malformed = 0;
+            JToken demolishedToken = root["demolished"];
+            if (demolishedToken != null && demolishedToken.Type != JTokenType.Null)
+            {
+                if (!(demolishedToken is JArray demolishedArray))
+                {
+                    throw new InvalidDataException("demolished is not an array");
+                }
+                m_DemolishedRoads = (JArray)demolishedArray.DeepClone();
+            }
+            JToken roadsToken = root["roads"];
+            if (roadsToken == null || roadsToken.Type == JTokenType.Null)
+            {
+                return true;
+            }
+            if (!(roadsToken is JArray roads))
+            {
+                throw new InvalidDataException("roads is not an array");
+            }
+            if (roads.Count == 0)
+            {
+                return true;
+            }
+
+            var byFingerprint = new Dictionary<string, Entity>();
+            using (NativeArray<Entity> entities = m_RoadEdgeQuery.ToEntityArray(Allocator.Temp))
+            {
+                foreach (Entity entity in entities)
+                {
+                    if (!EntityManager.HasComponent<Curve>(entity))
+                    {
+                        continue;
+                    }
+                    string prefab = GetRoadPrefabName(entity);
+                    if (string.IsNullOrEmpty(prefab))
+                    {
+                        continue;
+                    }
+                    Bezier4x3 bezier = EntityManager.GetComponentData<Curve>(entity).m_Bezier;
+                    string key = RoadFingerprint(prefab, bezier.a.x, bezier.a.z, bezier.d.x, bezier.d.z);
+                    if (!byFingerprint.ContainsKey(key))
+                    {
+                        byFingerprint[key] = entity;
                     }
                 }
-                int skipped = 0;
-                foreach (JToken token in roads)
+            }
+
+            int skipped = 0;
+            foreach (JToken token in roads)
+            {
+                if (!(token is JObject road))
                 {
-                    string prefab = token.Value<string>("prefab");
-                    float ax = token.Value<float?>("x1") ?? float.NaN;
-                    float az = token.Value<float?>("z1") ?? float.NaN;
-                    float bx = token.Value<float?>("x2") ?? float.NaN;
-                    float bz = token.Value<float?>("z2") ?? float.NaN;
-                    if (string.IsNullOrEmpty(prefab) || float.IsNaN(ax) || float.IsNaN(az) || float.IsNaN(bx) || float.IsNaN(bz))
+                    malformed++;
+                    continue;
+                }
+                try
+                {
+                    string prefab = road.Value<string>("prefab");
+                    float ax = road.Value<float?>("x1") ?? float.NaN;
+                    float az = road.Value<float?>("z1") ?? float.NaN;
+                    float bx = road.Value<float?>("x2") ?? float.NaN;
+                    float bz = road.Value<float?>("z2") ?? float.NaN;
+                    if (string.IsNullOrEmpty(prefab)
+                        || !IsFinite(ax) || !IsFinite(az) || !IsFinite(bx) || !IsFinite(bz))
                     {
-                        skipped++;
+                        malformed++;
                         continue;
                     }
                     string key = RoadFingerprint(prefab, ax, az, bx, bz);
@@ -291,17 +395,26 @@ namespace CS2MCP
                         skipped++;
                     }
                 }
-                Mod.Log.Info($"city-maker ledger loaded for '{cityName}': {m_Ledger.Count} roads (skipped {skipped})");
+                catch
+                {
+                    malformed++;
+                }
             }
-            catch (Exception e)
+            if (skipped > 0)
             {
-                Mod.Log.Warn($"city-maker ledger load failed for '{cityName}': {e.GetType().Name}: {e.Message}");
+                Mod.Log.Info($"city-maker ledger '{cityName}': {skipped} road(s) no longer present");
             }
+            return true;
+        }
+
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
         }
 
         private void SaveLedger()
         {
-            if (string.IsNullOrEmpty(m_LedgerCity))
+            if (string.IsNullOrEmpty(m_LedgerCity) || m_LedgerCorrupt)
             {
                 return;
             }
@@ -309,6 +422,7 @@ namespace CS2MCP
             {
                 var root = new JObject
                 {
+                    ["version"] = 1,
                     ["city"] = m_LedgerCity,
                     ["updated"] = DateTime.UtcNow.ToString("o"),
                 };
@@ -335,12 +449,7 @@ namespace CS2MCP
                 root["roads"] = roads;
                 root["demolished"] = m_DemolishedRoads;
                 string path = GetLedgerPath(m_LedgerCity);
-                string directory = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
-                File.WriteAllText(path, root.ToString(Newtonsoft.Json.Formatting.None));
+                AtomicFile.WriteAllText(path, root.ToString(Newtonsoft.Json.Formatting.None));
             }
             catch (Exception e)
             {
@@ -371,7 +480,13 @@ namespace CS2MCP
         {
             error = null;
             EnsureLedgerLoaded();
-            if (BatchActive || m_DemolitionJob != null || (m_Job != null && !BridgeGridBuilderSystem.IsFinished(m_Job)))
+            if (m_LedgerCorrupt)
+            {
+                error = $"当前城市账本损坏，已阻止生成：{m_LedgerCorruptReason}";
+                return false;
+            }
+            if (BatchActive || m_PlanRequest != null || m_DemolitionJob != null
+                || (m_Job != null && !BridgeGridBuilderSystem.IsFinished(m_Job)))
             {
                 error = "已有生成任务进行中";
                 return false;
@@ -388,11 +503,23 @@ namespace CS2MCP
         public bool Stop(out string error)
         {
             error = null;
+            if (m_PlanRequest != null)
+            {
+                m_PlanRequest.Cancel();
+                m_PlanRequest = null;
+                m_PlanQuery = "";
+                m_State = "cancelled";
+                m_Message = "已停止";
+                RestoreSimulation();
+                NotifyStatusChanged();
+                return true;
+            }
             if (BatchActive)
             {
                 m_BatchStopRequested = true;
                 m_State = "stopping";
                 m_Message = "正在停止…";
+                NotifyStatusChanged();
                 return true;
             }
             if (m_DemolitionJob != null)
@@ -412,6 +539,7 @@ namespace CS2MCP
                 m_State = "cancelled";
                 m_Message = "已停止";
                 RestoreSimulation();
+                NotifyStatusChanged();
                 return true;
             }
             if (m_Job == null || BridgeGridBuilderSystem.IsFinished(m_Job))
@@ -421,6 +549,7 @@ namespace CS2MCP
             }
             m_State = "stopping";
             m_Message = "正在停止…";
+            NotifyStatusChanged();
             m_GridBuilder.Cancel(m_Job);
             return true;
         }
@@ -435,24 +564,71 @@ namespace CS2MCP
                 return false;
             }
             m_Handlers = handlers;
+            m_PlanQuery = query ?? "";
             m_State = "planning";
             m_Message = "正在规划全图路网…";
             m_PlanInfo = new JObject();
-            GridJob job = BuildJobFromPlan(query, out error);
+            m_PendingDemolitions = null;
+            NotifyStatusChanged();
+            PauseSimulation();
+
+            var request = new BridgeRequest { Method = "GET", Path = "/plan/city" };
+            ParseQuery(m_PlanQuery, request.Query);
+            request.Query["pieces"] = "true";
+            request.Query["limit"] = "1";
+            BridgeResponse response;
+            try
+            {
+                response = m_Handlers.Handle(request);
+            }
+            catch (Exception e)
+            {
+                m_State = "failed";
+                m_Message = $"规划异常：{e.GetType().Name}: {e.Message}";
+                RestoreSimulation();
+                NotifyStatusChanged();
+                error = m_Message;
+                return false;
+            }
+            if (response != null)
+            {
+                return CompletePlanning(response, out error);
+            }
+            // PlanCity captures ECS data on this thread and finishes on a worker.
+            m_PlanRequest = request;
+            return true;
+        }
+
+        private void StepPendingPlan()
+        {
+            if (m_PlanRequest == null || !m_PlanRequest.IsCompleted)
+            {
+                return;
+            }
+            BridgeRequest request = m_PlanRequest;
+            m_PlanRequest = null;
+            CompletePlanning(request.Result, out string _);
+        }
+
+        private bool CompletePlanning(BridgeResponse response, out string error)
+        {
+            error = null;
+            GridJob job = ParsePlanResponse(response, out error);
             if (job == null)
             {
                 m_State = "failed";
                 m_Message = error ?? "规划失败";
+                RestoreSimulation();
+                NotifyStatusChanged();
                 return false;
             }
-            PauseSimulation();
             m_Job = null;
             m_Failures = new JArray();
             m_LastProcessed = 0;
             m_LastTotal = job.Pieces.Count;
             m_LastBuilt = 0;
             m_LastFailed = 0;
-            Mod.Log.Info($"city-maker build submitted: {job.Pieces.Count} pieces via batch definitions (query='{query}')");
+            Mod.Log.Info($"city-maker build submitted: {job.Pieces.Count} pieces via batch definitions (query='{m_PlanQuery}')");
             if (m_PendingDemolitions != null && m_PendingDemolitions.Count > 0)
             {
                 m_DemolitionJob = job;
@@ -461,34 +637,22 @@ namespace CS2MCP
                 m_DemolitionRequest = null;
                 m_State = "running";
                 m_Message = $"拆除挡路道路 0/{m_PendingDemolitions.Count}…";
+                NotifyStatusChanged();
                 Mod.Log.Info($"city-maker will demolish {m_PendingDemolitions.Count} blocking road(s) before building");
                 return true;
             }
             BeginBatchBuild(job);
+            NotifyStatusChanged();
             return true;
         }
 
-        private GridJob BuildJobFromPlan(string query, out string error)
+        private GridJob ParsePlanResponse(BridgeResponse response, out string error)
         {
             error = null;
-            var request = new BridgeRequest { Method = "GET", Path = "/plan/city" };
-            ParseQuery(query, request.Query);
-            request.Query["pieces"] = "true";
-            request.Query["limit"] = "1";
             m_PendingDemolitions = null;
-            BridgeResponse response;
-            try
-            {
-                response = m_Handlers.Handle(request);
-            }
-            catch (Exception e)
-            {
-                error = $"规划异常：{e.GetType().Name}: {e.Message}";
-                return null;
-            }
             if (response == null)
             {
-                error = "规划请求未同步返回";
+                error = "规划请求未返回结果";
                 return null;
             }
             string text = Encoding.UTF8.GetString(response.Body);
@@ -728,6 +892,7 @@ namespace CS2MCP
                 m_BatchNeedsSubmit = false;
                 m_BatchStopRequested = false;
             }
+            NotifyStatusChanged();
             RestoreSimulation();
         }
 
@@ -797,6 +962,7 @@ namespace CS2MCP
                 return;
             }
             m_DemolishedRoads.Add(record);
+            NotifyStatusChanged();
             SaveLedger();
             Mod.Log.Info(
                 $"city-maker recorded demolished road: {record.Value<string>("prefab")} " +
@@ -890,6 +1056,7 @@ namespace CS2MCP
             try
             {
                 EnsureLedgerLoaded();
+                StepPendingPlan();
                 if (m_DemolitionJob != null)
                 {
                     StepDemolitions();
@@ -910,10 +1077,25 @@ namespace CS2MCP
             catch (Exception e)
             {
                 Mod.Log.Warn($"city-maker build error: {e.GetType().Name}: {e.Message}");
+                if (m_PausedByUs || m_State == "planning" || m_State == "running" || m_State == "stopping")
+                {
+                    m_PlanRequest = null;
+                    m_Job = null;
+                    m_DemolitionJob = null;
+                    m_PendingDemolitions = null;
+                    m_DemolitionRequest = null;
+                    m_DemolitionIndex = 0;
+                    m_PendingDemolitionRecord = null;
+                    ResetBatchState();
+                    m_State = "failed";
+                    m_Message = $"内部错误：{e.GetType().Name}: {e.Message}";
+                    RestoreSimulation();
+                    NotifyStatusChanged();
+                }
             }
         }
 
-        public string StatusJson()
+        private JObject BuildStatusObject(bool includePlan, int maxFailures)
         {
             string state = m_State;
             int processed = m_LastProcessed;
@@ -977,21 +1159,44 @@ namespace CS2MCP
             {
                 stage = BatchActive ? "batch" : (m_FallbackOverBatch ? "fallback" : "build");
             }
+            var failures = new JArray();
+            int failureCount = maxFailures < 0
+                ? m_Failures.Count
+                : System.Math.Min(maxFailures, m_Failures.Count);
+            for (int i = 0; i < failureCount; i++)
+            {
+                failures.Add(m_Failures[i].DeepClone());
+            }
             var obj = new JObject
             {
                 ["state"] = state,
                 ["stage"] = stage,
                 ["message"] = m_Message ?? "",
-                ["plan"] = m_PlanInfo,
                 ["processed"] = processed,
                 ["total"] = total,
                 ["built"] = built,
                 ["failed"] = failed,
                 ["ledger"] = m_Ledger.Count,
                 ["demolished"] = m_DemolishedRoads.Count,
-                ["failures"] = m_Failures,
+                ["ledgerCorrupt"] = m_LedgerCorrupt,
+                ["ledgerCorruptReason"] = m_LedgerCorrupt ? (m_LedgerCorruptReason ?? "") : "",
+                ["failures"] = failures,
             };
-            return obj.ToString(Newtonsoft.Json.Formatting.None);
+            if (includePlan)
+            {
+                obj["plan"] = m_PlanInfo;
+            }
+            return obj;
+        }
+
+        public string StatusJson()
+        {
+            return BuildStatusObject(true, -1).ToString(Newtonsoft.Json.Formatting.None);
+        }
+
+        public string PanelStateJson()
+        {
+            return BuildStatusObject(false, 3).ToString(Newtonsoft.Json.Formatting.None);
         }
     }
 }

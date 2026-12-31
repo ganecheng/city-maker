@@ -16,7 +16,12 @@ Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到
   挡路道路，生成前用游戏推土机管线先拆除再建隧道；坡道附近冲突的网格边仍自动移除。
 - **自动路口**：网格道路在路口自动连接；启用无限资金与全地图/全里程碑/全预制体解锁。
 - **安全留距**：坡道端点与隧道洞口距网格路口按路宽取 `max(44, 本路半宽 + 最大路半宽 20 + 12)`（主路 52 m、次/支路 48 m），高速/铁路/输电线额外净距与河岸净距均 8 m，地图边缘留距 600 m，避免路肩重叠与物体重叠。
-- **自动暂停**：生成期间暂停模拟，结束后恢复原速度。
+- **自动暂停与异步规划**：点击开始后先暂停模拟并立即进入“规划中”，规划在后台线程基于
+  主线程采集的地形/水域/既有路网快照计算，完成后回到主线程提交；规划失败或异常会恢复
+  原速度。面板状态只在状态变化或运行中按 10 Hz 节流推送（不含 API 用的完整规划对象）。
+- **持久化安全**：`config.json` 与 `ledger-<city>.json` 采用临时文件 + 原子替换 + `.bak`
+  备份；主文件损坏时尝试从 `.bak` 恢复，账本仍不可读时进入 fail-closed，阻止该城市再次
+  生成并在面板显示“账本损坏”。
 - **CM 面板**：左上角 CM 按钮打开精简面板，只保留状态、进度、开始/停止、失败摘要与
   少量常用按钮；阶段/进度/消息等状态文字尽量单行显示。
 - **参数配置**：规划参数已迁移到游戏原生 **选项 → city-maker** 菜单（`ModSetting`
@@ -53,6 +58,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 - 跳过 MCP 服务端：`-SkipMcp`；只编译不部署：`-NoDeploy`；跳过 UI：`-SkipUi`
 - 停用模组：把 `Mods\CityMaker` 重命名为 `.CityMaker`
 - 开发模式（只加载本地 Mod、调试显示设置备份恢复）见 `scripts\launch-game.ps1`
+- 回归测试：`pwsh -NoProfile -ExecutionPolicy Bypass -File tests\bridge-regressions.ps1`
+  （覆盖 `GridPlanValidation` 12 项与 P0 网格上限/请求过期/原子写 24 项检查；
+  Windows PowerShell 5.1 不支持源码中的 C# 语法，请使用 PowerShell 7）
 
 ## 使用
 

@@ -16,6 +16,8 @@ const PANEL_STATE = bindValue<string>(
     failed: 0,
     ledger: 0,
     demolished: 0,
+    ledgerCorrupt: false,
+    ledgerCorruptReason: "",
     failures: [],
   }),
 );
@@ -39,6 +41,8 @@ interface PanelState {
   failed: number;
   ledger: number;
   demolished: number;
+  ledgerCorrupt: boolean;
+  ledgerCorruptReason: string;
   failures: FailureItem[];
 }
 
@@ -65,6 +69,8 @@ const EMPTY_STATE: PanelState = {
   failed: 0,
   ledger: 0,
   demolished: 0,
+  ledgerCorrupt: false,
+  ledgerCorruptReason: "",
   failures: [],
 };
 
@@ -91,6 +97,8 @@ function parsePanelState(raw: string): PanelState {
       failed: Number(parsed.failed ?? 0),
       ledger: Number(parsed.ledger ?? 0),
       demolished: Number(parsed.demolished ?? 0),
+      ledgerCorrupt: Boolean(parsed.ledgerCorrupt),
+      ledgerCorruptReason: String(parsed.ledgerCorruptReason ?? ""),
       failures,
     };
   } catch {
@@ -159,12 +167,19 @@ export const CityMakerTopLeft = () => {
                 <div className={styles.singleLine}>{state.message}</div>
               </Tooltip>
             )}
+            {state.ledgerCorrupt && (
+              <Tooltip tooltip={state.ledgerCorruptReason || "当前城市账本损坏，已阻止生成"} direction="down">
+                <div className={styles.singleLine + " " + styles.failureItem}>
+                  账本损坏，已阻止生成；请检查 ledger 或 .bak 备份
+                </div>
+              </Tooltip>
+            )}
 
             <div className={styles.actions}>
               <Button
                 className={styles.actionButton}
                 variant="primary"
-                disabled={busy || state.ledger > 0}
+                disabled={busy || state.ledger > 0 || state.ledgerCorrupt}
                 onSelect={() => trigger("CityMaker", "start", "")}
                 tooltipLabel="开始全图规划并生成道路"
               >

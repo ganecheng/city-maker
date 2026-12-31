@@ -148,7 +148,31 @@ namespace CS2MCP
                     config.Save();
                     return config;
                 }
-                JObject parsed = JObject.Parse(File.ReadAllText(path));
+                JObject parsed;
+                bool recoveredFromBackup = false;
+                try
+                {
+                    parsed = JObject.Parse(File.ReadAllText(path));
+                }
+                catch (Exception mainError)
+                {
+                    string backupPath = path + ".bak";
+                    if (!File.Exists(backupPath))
+                    {
+                        throw;
+                    }
+                    try
+                    {
+                        parsed = JObject.Parse(File.ReadAllText(backupPath));
+                    }
+                    catch (Exception backupError)
+                    {
+                        throw new InvalidDataException(
+                            $"config and backup unreadable: {mainError.Message} / {backupError.Message}");
+                    }
+                    recoveredFromBackup = true;
+                    Mod.Log.Warn("city-maker config recovered from .bak backup");
+                }
                 int version = ReadInt(parsed, "version", 0);
                 // Run migrations against the raw values first; sanitizing before
                 // migration would clamp legacy defaults (e.g. local=125) and
@@ -242,7 +266,7 @@ namespace CS2MCP
                     }
                 }
                 config.Sanitize();
-                if (version < CurrentVersion)
+                if (version < CurrentVersion || recoveredFromBackup)
                 {
                     config.Save();
                 }
@@ -259,12 +283,7 @@ namespace CS2MCP
             try
             {
                 string path = ConfigPath;
-                string dir = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
-                File.WriteAllText(path, ToJObject().ToString(Newtonsoft.Json.Formatting.Indented));
+                AtomicFile.WriteAllText(path, ToJObject().ToString(Newtonsoft.Json.Formatting.Indented));
             }
             catch (Exception e)
             {

@@ -5,24 +5,32 @@ using UnityEngine.Scripting;
 namespace CS2MCP
 {
     /// <summary>
-    /// city-maker in-game UI bindings: panelState is a JSON snapshot of the whole
-    /// build controller; start/stop triggers drive CityMakerBuildSystem.
-    /// Planning parameters are edited in the native Options menu (CityMakerSettings).
+    /// city-maker in-game UI bindings: panelState is a lightweight JSON snapshot
+    /// of the build controller; start/stop triggers drive CityMakerBuildSystem.
+    /// The snapshot is pushed immediately on state transitions and throttled
+    /// while a job is active; it excludes the heavy plan object used by the API.
     /// </summary>
     public sealed class CityMakerUISystem : UISystemBase
     {
         private const string Group = "CityMaker";
+        private const int PushIntervalFrames = 6;
 
         private ValueBinding<string> m_PanelState;
         private CityMakerBuildSystem m_Builder;
         private string m_LastState = "";
+        private int m_Frame;
+        private int m_LastPushedRevision = -1;
+        private int m_LastPushFrame;
 
         [Preserve]
         protected override void OnCreate()
         {
             base.OnCreate();
             m_Builder = World.GetOrCreateSystemManaged<CityMakerBuildSystem>();
-            m_PanelState = new ValueBinding<string>(Group, "panelState", m_Builder.StatusJson(), ValueWriters.Create<string>());
+            string initial = m_Builder.PanelStateJson();
+            m_LastState = initial;
+            m_LastPushedRevision = m_Builder.StatusRevision;
+            m_PanelState = new ValueBinding<string>(Group, "panelState", initial, ValueWriters.Create<string>());
             AddBinding(m_PanelState);
             AddBinding(new TriggerBinding<string>(Group, "start", OnStart, ValueReaders.Create<string>()));
             AddBinding(new TriggerBinding<string>(Group, "stop", OnStop, ValueReaders.Create<string>()));
@@ -42,7 +50,9 @@ namespace CS2MCP
 
         private void PushState()
         {
-            string state = m_Builder.StatusJson();
+            m_LastPushedRevision = m_Builder.StatusRevision;
+            m_LastPushFrame = m_Frame;
+            string state = m_Builder.PanelStateJson();
             if (state != m_LastState)
             {
                 m_LastState = state;
@@ -54,7 +64,15 @@ namespace CS2MCP
         protected override void OnUpdate()
         {
             base.OnUpdate();
-            PushState();
+            m_Frame++;
+            int revision = m_Builder.StatusRevision;
+            bool busy = m_Builder.IsBusy;
+            bool revisionChanged = revision != m_LastPushedRevision;
+            bool intervalElapsed = m_Frame - m_LastPushFrame >= PushIntervalFrames;
+            if ((!busy && revisionChanged) || (busy && intervalElapsed))
+            {
+                PushState();
+            }
         }
     }
 }

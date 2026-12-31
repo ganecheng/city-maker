@@ -1486,3 +1486,46 @@ C#）：
     `demolished: []` 字段；面板显示“已建路段/完成”且未显示冗余拆除行；
   - 100 并发 `/state` 压测未出现异常或连接中断，游戏保持可响应；测试数据已清理，
     游戏/Steam 已关闭并还原设置。
+
+## 50. 状态推送精简、规划异步化、持久化原子性与 P0 回归测试（2026-12-31）
+
+- **状态推送精简**（`CityMakerUISystem.cs` / `CityMakerBuildSystem.cs`）：
+  - `StatusJson()` 拆成共享的 `BuildStatusObject(includePlan, maxFailures)`：
+    HTTP 接口继续返回含 `plan` 和全部失败的完整 JSON；UI 绑定改用 `PanelStateJson()`
+    （不含 `plan`，失败最多 3 条，新增 `ledgerCorrupt` / `ledgerCorruptReason`）。
+  - `CityMakerBuildSystem` 增加 `StatusRevision`，在状态/消息/计数变化处递增；
+    `CityMakerUISystem` 仅在非忙碌且 revision 变化时立即推送，忙碌时每 6 帧（约 10 Hz）
+    节流推送，空闲时不再每帧序列化 JSON。
+- **规划异步化**（`CityPlanSnapshots.cs` / `RequestHandlers.CityPlan.cs` /
+  `CityMakerBuildSystem.cs` / `RequestHandlers.Tunnel.cs`）：
+  - 主线程完成参数/网格校验并采集不可变快照：`TerrainSnapshot`（复制 heights/
+    downscaled 并复刻 `TerrainUtils.SampleHeight`）、`WaterDepthSnapshot`（复制深度并复刻
+    `WaterUtils.SampleDepth`）、障碍/建筑/既有道路列表及 3 种道路 prefab 的
+    `TunnelPrefabInfo`。
+  - `PlanCity` 在校验失败时同步返回错误；成功路径用 `Task.Run` 在后台计算并通过
+    `BridgeRequest.Complete` 返回结果，HTTP `/plan/city` 改为异步完成。`ComputeTunnelPlan`
+    增加快照参数，工作线程不再访问 ECS/TerrainSystem/WaterSystem。
+  - `CityMakerBuildSystem.Start` 先 `PauseSimulation()` 并立即返回 `planning` 状态；
+    `OnUpdate` 轮询内部 `BridgeRequest` 完成后在主线程解析规划、启动拆除/批处理；
+    `Stop` 可取消规划阶段（后台任务结果被丢弃）；`OnUpdate` 捕获异常时终止任务、恢复速度
+    并置 `failed`，避免模拟永久停在 0 速。
+  - 实测 `/plan/city?pieces=true&limit=1` 约 2.66s、`pieceTotal=3102`、
+    `tunnelPlanTotal=78` 与重构前一致；`POST /citymaker/start` 约 0.69s 返回
+    `state=planning`，随后异步完成 `built=3102 failed=0`。
+- **原子写与 fail-closed**（`AtomicFile.cs` / `CityMakerConfig.cs` /
+  `CityMakerBuildSystem.cs`）：
+  - 新增 `AtomicFile.WriteAllText`：写 `.tmp` → `Flush(true)` → `File.Replace(..., .bak)`，
+    异常清理 `.tmp`；`config.json` 与账本均改用该路径。
+  - `CityMakerConfig.Load`：主文件解析失败时尝试 `.bak`，恢复后立即原子写回主文件。
+  - `LoadLedger`：依次尝试主文件与 `.bak`；结构非法、条目解析失败或字段非数组视为损坏；
+    有效备份可恢复（保留 `demolished`），主/备都不可读时置 `ledgerCorrupt` 并阻止 `Start`，
+    日志记录 `city-maker ledger corrupt ... generation blocked`；`SaveLedger` 增加
+    `version: 1` 并拒绝在损坏状态下覆盖证据。
+  - UI 面板新增损坏提示并禁用“开始生成”。
+- **P0 回归测试**（`tests/P0RegressionTests.cs` / `tests/bridge-regressions.ps1`）：
+  - 新增 `CityPlanLimits.cs` 承载网格/零件上限与间距 Clamp，供规划器与测试共用。
+  - `pwsh tests/bridge-regressions.ps1` 通过：12 项网格验证 + **24 项 P0 检查**
+    （间距下限、线/边上限、默认网格 8192 边、请求过期/取消/超时、原子写及 `.bak` 保留）。
+- **实机验证**：UITest12 正常规划/生成与账本；UITest13 损坏账本返回 409 并置
+  `ledgerCorrupt=true`；UITest14 主账本损坏但 `.bak` 有效时自动恢复并读出 `demolished=1`。
+  测试 ledger 已清理，游戏/Steam 已关闭并还原设置。

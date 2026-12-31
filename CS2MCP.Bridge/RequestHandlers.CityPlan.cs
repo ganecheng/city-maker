@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Colossal.Mathematics;
 using Game.Net;
 using Game.Objects;
@@ -108,18 +109,52 @@ namespace CS2MCP
             public int ConflictEdgesRemoved;
         }
 
+        private sealed class CityPlanInputs
+        {
+            public int Primary;
+            public int Secondary;
+            public int Local;
+            public int Limit;
+            public float MinX;
+            public float MaxX;
+            public float MinZ;
+            public float MaxZ;
+            public float MaxTerrainSlope;
+            public float WaterDepth;
+            public float MaxWaterWidth;
+            public float CrossingSpacing;
+            public float SampleStep;
+            public float BuildingClearance;
+            public float JunctionClearance;
+            public float EdgeMargin;
+            public float ObstacleClearance;
+            public float RiverBankClearance;
+            public bool IncludeSegments;
+            public bool IncludePieces;
+            public bool AllowSteepCorridor;
+            public bool AvoidBuildings;
+            public List<CityGridLine> XLines;
+            public List<CityGridLine> ZLines;
+            public List<ObstacleEdge> ObstacleEdges;
+            public List<CityBuildingFootprint> Buildings;
+            public List<CityExistingRoad> ExistingRoads;
+            public Dictionary<string, TunnelPrefabInfo> PrefabInfos;
+            public TerrainSnapshot Terrain;
+            public WaterDepthSnapshot Water;
+        }
+
         private const float MinSurfacePieceLength = 20f;
         private const float MaxTunnelPieceLength = 195f;
-        private const int MinPrimarySpacing = 200;
-        private const int MinSecondarySpacing = 200;
-        private const int MinLocalSpacing = 200;
-        private const int MaxGridLinesPerAxis = 100;
-        private const int MaxGridEdges = 15000;
-        private const int MaxPlanPieces = 30000;
+        private const int MinPrimarySpacing = CityPlanLimits.MinPrimarySpacing;
+        private const int MinSecondarySpacing = CityPlanLimits.MinSecondarySpacing;
+        private const int MinLocalSpacing = CityPlanLimits.MinLocalSpacing;
+        private const int MaxGridLinesPerAxis = CityPlanLimits.MaxGridLinesPerAxis;
+        private const int MaxGridEdges = CityPlanLimits.MaxGridEdges;
+        private const int MaxPlanPieces = CityPlanLimits.MaxPlanPieces;
 
         private static int ClampQuerySpacing(int value, int min)
         {
-            return value <= 0 ? 0 : math.clamp(value, min, 5000);
+            return CityPlanLimits.ClampSpacing(value, min);
         }
 
         private static void AddTunnelSegmentPieces(
@@ -129,7 +164,7 @@ namespace CS2MCP
             TunnelPlanSegment seg,
             List<CityGridLine> xLines,
             List<CityGridLine> zLines,
-            TerrainHeightData heightData,
+            TerrainSnapshot heightData,
             float junctionClearance)
         {
             bool horizontal = math.abs(seg.Z2 - seg.Z1) <= math.abs(seg.X2 - seg.X1);
@@ -143,8 +178,8 @@ namespace CS2MCP
             float absY2 = 0f;
             if (seg.Role != "surface")
             {
-                float hStart = TerrainUtils.SampleHeight(ref heightData, new float3(seg.X1, 0f, seg.Z1));
-                float hEnd = TerrainUtils.SampleHeight(ref heightData, new float3(seg.X2, 0f, seg.Z2));
+                float hStart = heightData.SampleHeight(new float3(seg.X1, 0f, seg.Z1));
+                float hEnd = heightData.SampleHeight(new float3(seg.X2, 0f, seg.Z2));
                 absY1 = hStart + seg.E1;
                 absY2 = hEnd + seg.E2;
             }
@@ -228,8 +263,8 @@ namespace CS2MCP
                 {
                     float y1Abs = math.lerp(absY1, absY2, t1);
                     float y2Abs = math.lerp(absY1, absY2, t2);
-                    e1 = y1Abs - TerrainUtils.SampleHeight(ref heightData, new float3(x1, 0f, z1));
-                    e2 = y2Abs - TerrainUtils.SampleHeight(ref heightData, new float3(x2, 0f, z2));
+                    e1 = y1Abs - heightData.SampleHeight(new float3(x1, 0f, z1));
+                    e2 = y2Abs - heightData.SampleHeight(new float3(x2, 0f, z2));
                 }
                 pieceResults.Add(new
                 {
@@ -360,13 +395,13 @@ namespace CS2MCP
             return lines;
         }
 
-        private static float TerrainSlopeAt(TerrainHeightData heightData, float x, float z)
+        private static float TerrainSlopeAt(TerrainSnapshot heightData, float x, float z)
         {
             const float d = 8f;
-            float gx = (TerrainUtils.SampleHeight(ref heightData, new float3(x + d, 0f, z))
-                        - TerrainUtils.SampleHeight(ref heightData, new float3(x - d, 0f, z))) / (2f * d);
-            float gz = (TerrainUtils.SampleHeight(ref heightData, new float3(x, 0f, z + d))
-                        - TerrainUtils.SampleHeight(ref heightData, new float3(x, 0f, z - d))) / (2f * d);
+            float gx = (heightData.SampleHeight(new float3(x + d, 0f, z))
+                        - heightData.SampleHeight(new float3(x - d, 0f, z))) / (2f * d);
+            float gz = (heightData.SampleHeight(new float3(x, 0f, z + d))
+                        - heightData.SampleHeight(new float3(x, 0f, z - d))) / (2f * d);
             return math.length(new float2(gx, gz));
         }
 
@@ -430,9 +465,8 @@ namespace CS2MCP
             {
                 return BridgeResponse.Error(400, "region needs at least two grid lines per axis");
             }
-            long plannedEdgeCount = 2L * (xLines.Count - 1) * (zLines.Count - 1);
-            if (xLines.Count > MaxGridLinesPerAxis || zLines.Count > MaxGridLinesPerAxis
-                || plannedEdgeCount > MaxGridEdges)
+            long plannedEdgeCount = CityPlanLimits.EdgeCount(xLines.Count, zLines.Count);
+            if (CityPlanLimits.ExceedsGrid(xLines.Count, zLines.Count, out plannedEdgeCount))
             {
                 return BridgeResponse.Error(400,
                     $"grid too dense: {xLines.Count}x{zLines.Count} lines, {plannedEdgeCount} edges " +
@@ -440,11 +474,123 @@ namespace CS2MCP
                     "increase primary/secondary/local spacing or edgeMargin");
             }
 
+            var inputs = new CityPlanInputs
+            {
+                Primary = primary,
+                Secondary = secondary,
+                Local = local,
+                Limit = limit,
+                MinX = minX,
+                MaxX = maxX,
+                MinZ = minZ,
+                MaxZ = maxZ,
+                MaxTerrainSlope = maxTerrainSlope,
+                WaterDepth = waterDepth,
+                MaxWaterWidth = maxWaterWidth,
+                CrossingSpacing = crossingSpacing,
+                SampleStep = sampleStep,
+                BuildingClearance = buildingClearance,
+                JunctionClearance = junctionClearance,
+                EdgeMargin = edgeMargin,
+                ObstacleClearance = obstacleClearance,
+                RiverBankClearance = riverBankClearance,
+                IncludeSegments = includeSegments,
+                IncludePieces = includePieces,
+                AllowSteepCorridor = allowSteepCorridor,
+                AvoidBuildings = avoidBuildings,
+                XLines = xLines,
+                ZLines = zLines,
+                ObstacleEdges = CollectObstacleEdges(),
+                Buildings = avoidBuildings ? CollectBuildingFootprints(buildingClearance) : new List<CityBuildingFootprint>(),
+                ExistingRoads = CollectExistingOrdinaryRoads(),
+                PrefabInfos = CaptureTunnelPrefabs(),
+            };
             TerrainSystem terrain = World.GetOrCreateSystemManaged<TerrainSystem>();
-            TerrainHeightData heightData = terrain.GetHeightData();
+            inputs.Terrain = TerrainSnapshot.Capture(terrain.GetHeightData());
             WaterSystem water = World.GetOrCreateSystemManaged<WaterSystem>();
             WaterSurfaceData<SurfaceWater> surface = water.GetSurfaceData(out JobHandle waterDeps);
             waterDeps.Complete();
+            inputs.Water = WaterDepthSnapshot.Capture(surface);
+
+            Task.Run(() =>
+            {
+                BridgeResponse planResponse;
+                try
+                {
+                    planResponse = CompleteCityPlan(inputs);
+                }
+                catch (Exception e)
+                {
+                    planResponse = BridgeResponse.Error(500, $"plan failed: {e.GetType().Name}: {e.Message}");
+                }
+                request.Complete(planResponse);
+            });
+            return null;
+        }
+
+        private Dictionary<string, TunnelPrefabInfo> CaptureTunnelPrefabs()
+        {
+            var result = new Dictionary<string, TunnelPrefabInfo>();
+            for (int level = 0; level <= 2; level++)
+            {
+                string name = PrefabOf(level);
+                if (string.IsNullOrEmpty(name) || result.ContainsKey(name))
+                {
+                    continue;
+                }
+                if (!TryResolveNetPrefab(name, out Entity prefabEntity))
+                {
+                    continue;
+                }
+                if (!EntityManager.HasComponent<NetGeometryData>(prefabEntity))
+                {
+                    continue;
+                }
+                NetGeometryData geometry = EntityManager.GetComponentData<NetGeometryData>(prefabEntity);
+                result[name] = new TunnelPrefabInfo
+                {
+                    Name = name,
+                    ElevationLimit = geometry.m_ElevationLimit,
+                    DefaultWidth = geometry.m_DefaultWidth,
+                    MaxSlopeSteepness = geometry.m_MaxSlopeSteepness,
+                };
+            }
+            return result;
+        }
+
+        private BridgeResponse CompleteCityPlan(CityPlanInputs inputs)
+        {
+            const float mapHalf = 7168f;
+            int primary = inputs.Primary;
+            int secondary = inputs.Secondary;
+            int local = inputs.Local;
+            int limit = inputs.Limit;
+            float minX = inputs.MinX;
+            float maxX = inputs.MaxX;
+            float minZ = inputs.MinZ;
+            float maxZ = inputs.MaxZ;
+            float maxTerrainSlope = inputs.MaxTerrainSlope;
+            float waterDepth = inputs.WaterDepth;
+            float maxWaterWidth = inputs.MaxWaterWidth;
+            float crossingSpacing = inputs.CrossingSpacing;
+            float sampleStep = inputs.SampleStep;
+            bool includeSegments = inputs.IncludeSegments;
+            bool includePieces = inputs.IncludePieces;
+            bool allowSteepCorridor = inputs.AllowSteepCorridor;
+            bool avoidBuildings = inputs.AvoidBuildings;
+            float buildingClearance = inputs.BuildingClearance;
+            float junctionClearance = inputs.JunctionClearance;
+            float edgeMargin = inputs.EdgeMargin;
+            float obstacleClearance = inputs.ObstacleClearance;
+            float riverBankClearance = inputs.RiverBankClearance;
+            List<CityGridLine> xLines = inputs.XLines;
+            List<CityGridLine> zLines = inputs.ZLines;
+            TerrainSnapshot heightData = inputs.Terrain;
+            WaterDepthSnapshot surface = inputs.Water;
+            List<ObstacleEdge> obstacleEdges = inputs.ObstacleEdges;
+            List<CityBuildingFootprint> buildings = inputs.Buildings;
+            List<CityExistingRoad> existingRoads = inputs.ExistingRoads;
+            Dictionary<string, TunnelPrefabInfo> prefabInfos = inputs.PrefabInfos;
 
             // Coarse water mask for grouping crossings into river/lake bodies.
             const int waterRes = 256;
@@ -465,7 +611,7 @@ namespace CS2MCP
                     }
                     float wx = -mapHalf + (ix + 0.5f) * waterCell;
                     float wz = -mapHalf + (iz + 0.5f) * waterCell;
-                    if (WaterUtils.SampleDepth(ref surface, new float3(wx, 0f, wz)) <= waterDepth)
+                    if (surface.SampleDepth(new float3(wx, 0f, wz)) <= waterDepth)
                     {
                         continue;
                     }
@@ -562,7 +708,6 @@ namespace CS2MCP
             int fallbackShoreVertical = -1;
 
             // Network obstacle corridors: union-find over obstacle edges sharing an end node (same kind).
-            List<ObstacleEdge> obstacleEdges = CollectObstacleEdges();
             int[] parent = new int[obstacleEdges.Count];
             for (int i = 0; i < parent.Length; i++)
             {
@@ -631,11 +776,6 @@ namespace CS2MCP
                     waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical,
                     ref fallbackShoreHorizontal, ref fallbackShoreVertical);
             }
-
-            List<CityBuildingFootprint> buildings = avoidBuildings
-                ? CollectBuildingFootprints(buildingClearance)
-                : new List<CityBuildingFootprint>();
-            List<CityExistingRoad> existingRoads = CollectExistingOrdinaryRoads();
 
             // Build grid edges, classify terrain/water, and find obstacle crossings.
             var edges = new List<CityGridEdge>();
@@ -956,7 +1096,9 @@ namespace CS2MCP
                     }
                     tunnelOptions.JunctionClearance = math.max(junctionClearance,
                         RoadHalfWidthOf(crossingEdge.Level) + MaxRoadHalfWidth + 12f);
-                    TunnelPlanData tp = ComputeTunnelPlan(crossingEdge.Prefab, rx1, rz1, rx2, rz2, tunnelOptions, obstacleEdges);
+                    TunnelPlanData tp = ComputeTunnelPlan(
+                        crossingEdge.Prefab, rx1, rz1, rx2, rz2, tunnelOptions, obstacleEdges,
+                        heightData, surface, prefabInfos);
                     if (tp.ErrorCode != 0)
                     {
                         lastReason = tp.Error;
@@ -1352,7 +1494,7 @@ namespace CS2MCP
                         AddTunnelSegmentPieces(pieceResults, group, prefabName, seg, xLines, zLines, heightData, planJunctionClearance);
                     }
                 }
-                if (pieceResults.Count > MaxPlanPieces)
+                if (CityPlanLimits.ExceedsPieceLimit(pieceResults.Count))
                 {
                     return BridgeResponse.Error(400,
                         $"plan too large: {pieceResults.Count} pieces exceeds the limit of {MaxPlanPieces}; " +
@@ -1437,7 +1579,7 @@ namespace CS2MCP
             Queue<int> queue,
             int[] labels,
             int res,
-            WaterSurfaceData<SurfaceWater> surface,
+            WaterDepthSnapshot surface,
             float waterDepth,
             float cell)
         {
@@ -1447,7 +1589,7 @@ namespace CS2MCP
             }
             float x = -7168f + (index % res + 0.5f) * cell;
             float z = -7168f + (index / res + 0.5f) * cell;
-            if (WaterUtils.SampleDepth(ref surface, new float3(x, 0f, z)) <= waterDepth)
+            if (surface.SampleDepth(new float3(x, 0f, z)) <= waterDepth)
             {
                 return;
             }
@@ -1528,7 +1670,7 @@ namespace CS2MCP
         }
 
         private static List<CityWaterRun> BuildWaterRuns(
-            WaterSurfaceData<SurfaceWater> surface,
+            WaterDepthSnapshot surface,
             float waterDepth,
             float maxWaterWidth,
             float sampleStep,
@@ -1553,7 +1695,7 @@ namespace CS2MCP
                 float s = from + i * step;
                 float x = horizontal ? s : fixedCoord;
                 float z = horizontal ? fixedCoord : s;
-                bool wet = WaterUtils.SampleDepth(ref surface, new float3(x, 0f, z)) > waterDepth;
+                bool wet = surface.SampleDepth(new float3(x, 0f, z)) > waterDepth;
                 if (wet && runStart < 0)
                 {
                     runStart = i;
@@ -1681,7 +1823,7 @@ namespace CS2MCP
             CityGridLine line,
             List<CityWaterRun> runs,
             bool horizontal,
-            TerrainHeightData heightData,
+            TerrainSnapshot heightData,
             List<ObstacleEdge> obstacleEdges,
             int[] edgeCorridor,
             float maxTerrainSlope,

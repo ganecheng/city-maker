@@ -386,7 +386,10 @@ namespace CS2MCP
             float x2,
             float z2,
             TunnelOptions options,
-            List<ObstacleEdge> obstacleEdges)
+            List<ObstacleEdge> obstacleEdges,
+            TerrainSnapshot terrainSnapshot = null,
+            WaterDepthSnapshot waterSnapshot = null,
+            Dictionary<string, TunnelPrefabInfo> prefabInfos = null)
         {
             var plan = new TunnelPlanData
             {
@@ -422,23 +425,42 @@ namespace CS2MCP
                 plan.Error = $"route too long ({routeLength:F0} m); plan in sections of <= {maxRouteLength:F0} m";
                 return plan;
             }
-            if (!TryFindPrefabByName(NetPrefabQuery, prefabName, out Entity prefabEntity, out PrefabBase prefab))
+            float limit;
+            float width;
+            float prefabMaxSlope;
+            if (prefabInfos != null)
             {
-                plan.ErrorCode = 404;
-                plan.Error = $"unknown network prefab '{prefabName}'";
-                return plan;
+                if (!prefabInfos.TryGetValue(prefabName, out TunnelPrefabInfo info))
+                {
+                    plan.ErrorCode = 404;
+                    plan.Error = $"unknown network prefab '{prefabName}'";
+                    return plan;
+                }
+                plan.PrefabName = info.Name;
+                limit = info.ElevationLimit;
+                width = info.DefaultWidth;
+                prefabMaxSlope = info.MaxSlopeSteepness;
             }
-            if (!EntityManager.HasComponent<NetGeometryData>(prefabEntity))
+            else
             {
-                plan.ErrorCode = 400;
-                plan.Error = $"prefab '{prefab.name}' has no NetGeometryData";
-                return plan;
+                if (!TryFindPrefabByName(NetPrefabQuery, prefabName, out Entity prefabEntity, out PrefabBase prefab))
+                {
+                    plan.ErrorCode = 404;
+                    plan.Error = $"unknown network prefab '{prefabName}'";
+                    return plan;
+                }
+                if (!EntityManager.HasComponent<NetGeometryData>(prefabEntity))
+                {
+                    plan.ErrorCode = 400;
+                    plan.Error = $"prefab '{prefab.name}' has no NetGeometryData";
+                    return plan;
+                }
+                plan.PrefabName = prefab.name;
+                NetGeometryData geometry = EntityManager.GetComponentData<NetGeometryData>(prefabEntity);
+                limit = geometry.m_ElevationLimit;
+                width = geometry.m_DefaultWidth;
+                prefabMaxSlope = geometry.m_MaxSlopeSteepness;
             }
-            plan.PrefabName = prefab.name;
-            NetGeometryData geometry = EntityManager.GetComponentData<NetGeometryData>(prefabEntity);
-            float limit = geometry.m_ElevationLimit;
-            float width = geometry.m_DefaultWidth;
-            float prefabMaxSlope = geometry.m_MaxSlopeSteepness;
             float margin = options != null && !float.IsNaN(options.Margin) ? math.clamp(options.Margin, 0f, 10f) : 2f;
             float portalMargin = options != null && !float.IsNaN(options.PortalMargin)
                 ? math.clamp(options.PortalMargin, 5f, 100f)
@@ -473,36 +495,72 @@ namespace CS2MCP
             int sampleCount = math.max(2, (int)math.ceil(routeLength / kTunnelSampleStep) + 1);
             float step = routeLength / (sampleCount - 1);
             float[] heights = new float[sampleCount];
-            TerrainSystem terrain = World.GetOrCreateSystemManaged<TerrainSystem>();
-            TerrainHeightData heightData = terrain.GetHeightData();
-            for (int i = 0; i < sampleCount; i++)
+            if (terrainSnapshot != null)
             {
-                float s = i * step;
-                float2 p = a + dir * s;
-                heights[i] = TerrainUtils.SampleHeight(ref heightData, new float3(p.x, 0f, p.y));
+                for (int i = 0; i < sampleCount; i++)
+                {
+                    float s = i * step;
+                    float2 p = a + dir * s;
+                    heights[i] = terrainSnapshot.SampleHeight(new float3(p.x, 0f, p.y));
+                }
+            }
+            else
+            {
+                TerrainSystem terrain = World.GetOrCreateSystemManaged<TerrainSystem>();
+                TerrainHeightData heightData = terrain.GetHeightData();
+                for (int i = 0; i < sampleCount; i++)
+                {
+                    float s = i * step;
+                    float2 p = a + dir * s;
+                    heights[i] = TerrainUtils.SampleHeight(ref heightData, new float3(p.x, 0f, p.y));
+                }
             }
 
             var hits = plan.Hits;
-            WaterSystem water = World.GetOrCreateSystemManaged<WaterSystem>();
-            WaterSurfaceData<SurfaceWater> surface = water.GetSurfaceData(out JobHandle waterDeps);
-            waterDeps.Complete();
             int waterRunStart = -1;
-            for (int i = 0; i < sampleCount; i++)
+            if (waterSnapshot != null)
             {
-                float s = i * step;
-                float2 p = a + dir * s;
-                float waterDepth = WaterUtils.SampleDepth(ref surface, new float3(p.x, 0f, p.y));
-                if (waterDepth > waterThreshold)
+                for (int i = 0; i < sampleCount; i++)
                 {
-                    if (waterRunStart < 0)
+                    float s = i * step;
+                    float2 p = a + dir * s;
+                    float waterDepth = waterSnapshot.SampleDepth(new float3(p.x, 0f, p.y));
+                    if (waterDepth > waterThreshold)
                     {
-                        waterRunStart = i;
+                        if (waterRunStart < 0)
+                        {
+                            waterRunStart = i;
+                        }
+                    }
+                    else if (waterRunStart >= 0)
+                    {
+                        AddRiverHit(hits, a, dir, waterRunStart, i - 1, step);
+                        waterRunStart = -1;
                     }
                 }
-                else if (waterRunStart >= 0)
+            }
+            else
+            {
+                WaterSystem water = World.GetOrCreateSystemManaged<WaterSystem>();
+                WaterSurfaceData<SurfaceWater> surface = water.GetSurfaceData(out JobHandle waterDeps);
+                waterDeps.Complete();
+                for (int i = 0; i < sampleCount; i++)
                 {
-                    AddRiverHit(hits, a, dir, waterRunStart, i - 1, step);
-                    waterRunStart = -1;
+                    float s = i * step;
+                    float2 p = a + dir * s;
+                    float waterDepth = WaterUtils.SampleDepth(ref surface, new float3(p.x, 0f, p.y));
+                    if (waterDepth > waterThreshold)
+                    {
+                        if (waterRunStart < 0)
+                        {
+                            waterRunStart = i;
+                        }
+                    }
+                    else if (waterRunStart >= 0)
+                    {
+                        AddRiverHit(hits, a, dir, waterRunStart, i - 1, step);
+                        waterRunStart = -1;
+                    }
                 }
             }
             if (waterRunStart >= 0)
@@ -512,7 +570,8 @@ namespace CS2MCP
 
             const int subSegments = 10;
             float2 routeVec = b - a;
-            List<ObstacleEdge> edges = obstacleEdges ?? CollectObstacleEdges();
+            List<ObstacleEdge> edges = obstacleEdges
+                ?? (terrainSnapshot != null ? new List<ObstacleEdge>() : CollectObstacleEdges());
             foreach (ObstacleEdge edge in edges)
             {
                 float2 prev = MathUtils.Position(edge.Bezier, 0f).xz;
