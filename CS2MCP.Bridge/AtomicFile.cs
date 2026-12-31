@@ -22,7 +22,7 @@ namespace CS2MCP
                 return false;
             }
             string temp = path + ".heal";
-            string corrupt = path + ".corrupt";
+            string corrupt = UniqueCorruptPath(path);
             try
             {
                 File.Copy(backup, temp, true);
@@ -60,6 +60,23 @@ namespace CS2MCP
                 }
                 return false;
             }
+        }
+
+        private static string UniqueCorruptPath(string path)
+        {
+            string corrupt = path + ".corrupt";
+            if (!File.Exists(corrupt))
+            {
+                return corrupt;
+            }
+            string stamped = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff");
+            int suffix = 1;
+            string candidate = stamped;
+            while (File.Exists(candidate))
+            {
+                candidate = stamped + "-" + suffix++;
+            }
+            return candidate;
         }
 
         public static void WriteAllText(string path, string contents)

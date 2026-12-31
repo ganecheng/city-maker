@@ -90,6 +90,27 @@ namespace CS2MCP
                 check(File.ReadAllText(path + ".corrupt") == "corrupt", "corrupt main quarantined as .corrupt");
                 check(!File.Exists(path + ".heal"), "heal temp file cleaned");
                 check(!AtomicFile.HealFromBackup(Path.Combine(dir, "missing.json")), "heal without backup returns false");
+
+                // Repeated corruption must preserve both quarantined copies.
+                File.WriteAllText(path, "corrupt2");
+                check(AtomicFile.HealFromBackup(path), "second heal succeeds");
+                check(File.ReadAllText(path) == "v2", "second heal restores main");
+                check(File.ReadAllText(path + ".corrupt") == "corrupt", "first corrupt copy kept");
+                check(Directory.GetFiles(dir, "state.json.corrupt-*").Length >= 1, "second corrupt copy kept uniquely");
+
+                // Dirty sidecar marker lifecycle (persisted across a simulated restart).
+                string ledger = Path.Combine(dir, "ledger-test.json");
+                check(LedgerDirtyMarker.TryRead(ledger) == null, "missing dirty marker reads null");
+                LedgerDirtyMarker.Mark(ledger, "build started");
+                string dirty = LedgerDirtyMarker.TryRead(ledger);
+                check(dirty != null && dirty.Contains("build started"), "dirty marker persisted and readable");
+                check(File.Exists(LedgerDirtyMarker.PathFor(ledger)), "dirty marker file exists");
+                check(LedgerDirtyMarker.Clear(ledger), "dirty marker clears");
+                check(LedgerDirtyMarker.TryRead(ledger) == null, "cleared dirty marker reads null");
+                check(LedgerDirtyMarker.Clear(ledger), "clearing missing dirty marker is safe");
+                LedgerDirtyMarker.Mark(ledger, new string('x', 200));
+                string longDirty = LedgerDirtyMarker.TryRead(ledger);
+                check(longDirty.Length <= 161 && longDirty.EndsWith("…"), "dirty reason truncated");
             }
             finally
             {

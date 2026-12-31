@@ -278,45 +278,56 @@ namespace CS2MCP
             }
             catch (Exception e)
             {
-                LastIssue = $"config.json 读取失败，已隔离为 .corrupt 并使用默认值：{e.Message}";
-                QuarantineFile(path);
-                Mod.Log.Warn($"city-maker config load failed: {e.GetType().Name}: {e.Message}");
+                string corruptPath = QuarantineFile(path);
+                LastIssue = corruptPath != null
+                    ? $"config.json 读取失败，已隔离为 {Path.GetFileName(corruptPath)} 并恢复默认值：{e.Message}"
+                    : $"config.json 读取失败，已使用默认值：{e.Message}";
+                config.Save();
+                Mod.Log.Warn(
+                    $"city-maker config load failed: {e.GetType().Name}: {e.Message}; quarantined={corruptPath}");
             }
             return config;
         }
 
-        private static void QuarantineFile(string path)
+        private static string QuarantineFile(string path)
         {
             try
             {
                 if (!File.Exists(path))
                 {
-                    return;
+                    return null;
                 }
                 string corrupt = path + ".corrupt";
+                if (File.Exists(corrupt))
+                {
+                    corrupt = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff");
+                    int suffix = 1;
+                    while (File.Exists(corrupt))
+                    {
+                        corrupt = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff") + "-" + suffix++;
+                    }
+                }
                 try
                 {
-                    if (File.Exists(corrupt))
-                    {
-                        File.Delete(corrupt);
-                    }
                     File.Move(path, corrupt);
+                    return corrupt;
                 }
                 catch
                 {
                     try
                     {
                         File.Copy(path, corrupt, true);
+                        return corrupt;
                     }
                     catch
                     {
-                        // Best-effort preservation; the original error is already logged.
+                        return null;
                     }
                 }
             }
             catch
             {
-                // Best-effort quarantine only.
+                return null;
             }
         }
 

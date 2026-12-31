@@ -628,8 +628,13 @@ namespace CS2MCP
 
             hits.Sort((left, right) => left.IntervalStart.CompareTo(right.IntervalStart));
             bool crossesExistingTunnel = false;
+            int tunnelEdgeIndex = 0;
             foreach (ObstacleEdge edge in edges)
             {
+                if ((tunnelEdgeIndex++ & 31) == 0 && cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
                 if (!edge.IsTunnel)
                 {
                     continue;
@@ -680,6 +685,10 @@ namespace CS2MCP
             string planError = null;
             for (int attempt = 0; attempt <= intervals.Count + 1; attempt++)
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
                 zones = ComputeZones(intervals, heights, step, routeLength, requiredDepth, portalMargin, grade,
                     junctionClearance, junctionSpacing, width, out planError);
                 if (zones == null)
@@ -716,12 +725,20 @@ namespace CS2MCP
             float cursor = 0f;
             foreach (TunnelZone zone in zones)
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
                 AddPlanSurfaceSegments(plan.Segments, a, dir, cursor, zone.RampStart);
                 float groundAtStart = GroundAt(heights, step, routeLength, zone.TunnelStart);
                 float groundAtEnd = GroundAt(heights, step, routeLength, zone.TunnelEnd);
                 AddPlanSegment(plan.Segments, "rampDown", a, dir, zone.RampStart, zone.TunnelStart, 0f, zone.TunnelYStart - groundAtStart);
                 for (int p = 0; p + 1 < zone.Profile.Count; p++)
                 {
+                    if ((p & 15) == 0 && cancellationToken.IsCancellationRequested)
+                    {
+                        throw new OperationCanceledException(cancellationToken);
+                    }
                     TunnelProfilePoint p0 = zone.Profile[p];
                     TunnelProfilePoint p1 = zone.Profile[p + 1];
                     float g0 = GroundAt(heights, step, routeLength, p0.Station);

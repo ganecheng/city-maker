@@ -16,15 +16,17 @@ Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到
 - **自动路口与解锁**：网格道路在路口自动连接；自动解锁全部地块/里程碑/预制体并开启
   无限资金。
 - **异步规划**：点击开始后先暂停模拟并进入“规划中”，后台线程用主线程采集的
-  地形/水域/既有路网快照计算，完成后回主线程提交。`/plan/city` 采用 single-flight，
-  暂停期间可复用城市快照，Stop/超时会取消后台规划。
+  地形/水域/既有路网快照计算，完成后回主线程提交。`/plan/city` 严格单飞（最多 1 个
+  规划任务），暂停期间可复用城市快照；新快照采集前先释放旧缓存。Stop、HTTP 超时或
+  内部 60 秒超时会取消规划，并在主要计算循环中检查取消。
 - **精简面板**：左上角 CM 按钮打开面板，仅显示状态、进度、开始/停止、失败摘要、
   已拆道路与异常提示；状态文字单行显示（悬停看全文）。
 - **参数配置**：在游戏原生 **选项 → city-maker** 中调整，修改后写回 `config.json`；
   `/plan/city` 查询参数可临时覆盖。
 - **持久化安全**：`config.json` 与账本 `ledger-<city>.json` 使用临时文件 + 原子替换
-  + `.bak` 备份；损坏文件尝试恢复并保留 `.corrupt`，账本不可读或保存失败会阻止再次
-  生成并提示。
+  + `.bak` 备份；损坏文件尝试恢复并保留唯一的 `.corrupt[-时间戳]`，无备份的损坏配置
+  隔离后立即写回默认值并提示；账本构建前写 `.dirty` 标记、完成后清除，遗留 dirty、
+  账本不可读或保存失败都会阻止再次生成并提示。
 
 ## 安装与构建
 
@@ -44,8 +46,10 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
   `-NoDeploy` 只编译不部署，`-SkipUi` 跳过 UI。
 - 停用模组：把 `Mods\CityMaker` 重命名为 `.CityMaker`。
 - 开发启动/设置备份恢复：`scripts\launch-game.ps1`。
-- 回归测试：`pwsh -NoProfile -ExecutionPolicy Bypass -File tests\bridge-regressions.ps1`
-  （12 项网格校验 + 35 项 P0/P1 回归检查；需要 PowerShell 7）。
+- 离线回归测试：`pwsh -NoProfile -ExecutionPolicy Bypass -File tests\bridge-regressions.ps1`
+  （12 项网格校验 + 46 项 P0/P1 回归检查；需要 PowerShell 7）。
+- HTTP 集成测试（游戏内进入城市后运行）：`pwsh -File tests\citymaker-http-regressions.ps1`
+  （18 项检查：并发 single-flight、快照复用、规划取消、配置隔离恢复）。
 
 ## 使用
 

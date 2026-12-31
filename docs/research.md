@@ -43,22 +43,25 @@
 - `config.json` 位于 `ModsData/CityMaker/config.json`；Options 的 `Apply()` 写回该文件，
   `/plan/city` 查询参数可覆盖单次调用。
 - `config.json` 与 `ledger-<city>.json` 使用 `.tmp` + `File.Replace` + `.bak` 原子写。
-  主文件损坏时依次尝试 `.bak`（恢复并保留原损坏文件为 `.corrupt`）；无可用配置时
-  隔离为 `.corrupt` 后使用默认值并暴露 `configIssue`。账本不可读、结构异常或保存失败
-  分别通过 `ledgerCorrupt` / `ledgerSaveError` 阻止再次生成。
+  主文件损坏时依次尝试 `.bak`（恢复并保留唯一 `.corrupt[-时间戳]`）；无可用配置时
+  隔离为 `.corrupt[-时间戳]`、立即写回默认值并暴露 `configIssue`。
+- 账本构建前写 `ledger-<city>.json.dirty`，任务终止（成功/失败/取消）且保存无错时由
+  `RestoreSimulation` 清除；遗留 dirty、账本不可读/结构异常或保存失败分别通过
+  `ledgerDirty` / `ledgerCorrupt` / `ledgerSaveError` 阻止再次生成。
 
 ## 异步规划与请求安全
 
 - `CityPlanSnapshots.cs` 把地形/水域数据复制为托管数组，按
   `TerrainUtils.SampleHeight` / `WaterUtils.SampleDepth` 的相同公式采样；主线程同时
   采集障碍/建筑/既有道路和 3 种道路 prefab 信息。
-- `/plan/city` single-flight：相同“城市实体 + 排序查询参数”的并发请求共享同一个
-  `CityPlanJob`；最多 4 个排队/活动任务，后台计算用 `SemaphoreSlim(1,1)` 串行。
-- 快照复用仅在同一城市、模拟暂停、10 秒内且道路/建筑数量未变时生效；桥接 mutating
-  请求、游戏加载和开始建设会主动失效快照缓存。
-- `BridgeRequest.OnCancel` 与 `CancellationToken` 贯通规划循环（水域 mask、网格行、
-  水域 run、路口候选、零件生成、隧道采样/障碍循环）；Stop、HTTP 超时或 waiter 全部
-  取消时尽快退出后台计算。
+- `/plan/city` 严格 single-flight：相同“城市实体 + 排序查询参数”的并发请求共享同一个
+  `CityPlanJob`，最多 1 个活动/排队任务，后台计算用 `SemaphoreSlim(1,1)` 串行；内部
+  `CityMakerBuildSystem` 规划另有 60 秒超时 watchdog。
+- 快照复用仅在同一城市、模拟暂停、10 秒内且道路/建筑数量未变时生效；采集新快照前
+  先清空旧缓存，桥接 mutating 请求、游戏加载和开始建设会主动失效快照缓存。
+- `BridgeRequest.OnCancel` 与 `CancellationToken` 覆盖水域 mask/采样、网格行、水域
+  run、路口候选、零件生成、统计/响应遍历、隧道采样/障碍/分区循环；Stop、HTTP 超时、
+  内部超时或 waiter 全部取消时尽快退出后台计算。
 - 请求 10 秒过期、等待队列上限 64、每帧最多处理 8 个请求；mutating 路由只允许 POST
   （服务端与 `mcp-server` 各维护一份列表，需保持一致）。桥接只监听 `127.0.0.1`，
   校验 `Host`/`Origin`，可选 `CS2MCP_TOKEN`（请求头 `X-CS2MCP-Token`）。
@@ -80,8 +83,10 @@
 ## 验证与已知限制
 
 - 已覆盖：13 张内置地图全量构建历史验证 0 失败；Plains 默认规划 `3102` 件 /
-  `78` 个隧道方案；`12 + 35` 项离线回归检查（网格上限、请求过期/取消、异步完成、
-  原子写与 `.bak` 恢复）。
+  `78` 个隧道方案；`12 + 46` 项离线回归检查（网格上限、请求过期/取消、异步完成、
+  原子写/唯一 `.corrupt`、`.bak` 恢复、dirty marker 生命周期）；`18` 项 HTTP 集成
+  检查（`tests/citymaker-http-regressions.ps1`，需游戏运行：single-flight、快照复用、
+  规划取消、配置隔离恢复）。
 - 已知限制：既有普通道路整边避让，不自动切分接入；不建立高速互通立交；不支持自动
   跨线桥；大水域/陡坡/建筑区域可能留下缺口；生成结果依赖当前地图与游戏 1.7.0f1；
   未做全地图长时间交通仿真。

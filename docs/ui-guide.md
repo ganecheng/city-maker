@@ -55,6 +55,7 @@
 
 - `ui/src/mods/cityMakerTopLeft.tsx`：`Button variant="floating"` 入口 + `Panel`；
   内容为阶段/进度、成功/失败、已建路段、已拆道路（>0）、单行消息、异常提示
-  （`ledgerCorrupt` / `ledgerSaveError` / `configIssue`）、开始/停止、失败摘要（前 3 条）。
+  （`ledgerCorrupt` / `ledgerDirty` / `ledgerSaveError` / `configIssue`）、开始/停止、
+  失败摘要（前 3 条）；账本异常时禁用开始按钮。
 - `CS2MCP.Bridge/CityMakerUISystem.cs`：`PanelStateJson()` 精简快照（不含 `plan`），
   空闲时按状态版本推送、运行中约 10 Hz 节流；完整 `StatusJson()` 仅供 HTTP 接口。

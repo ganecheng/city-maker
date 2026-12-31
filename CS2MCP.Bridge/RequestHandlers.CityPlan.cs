@@ -166,7 +166,7 @@ namespace CS2MCP
             public readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
         }
 
-        private const int MaxPlanJobs = 4;
+        private const int MaxPlanJobs = 1;
         private const float SnapshotReuseSeconds = 10f;
 
         private readonly object m_PlanGate = new object();
@@ -198,8 +198,10 @@ namespace CS2MCP
             List<CityGridLine> xLines,
             List<CityGridLine> zLines,
             TerrainSnapshot heightData,
-            float junctionClearance)
+            float junctionClearance,
+            CancellationToken cancellationToken)
         {
+            ThrowIfPlanCancelled(cancellationToken);
             bool horizontal = math.abs(seg.Z2 - seg.Z1) <= math.abs(seg.X2 - seg.X1);
             float a0 = horizontal ? seg.X1 : seg.Z1;
             float a1 = horizontal ? seg.X2 : seg.Z2;
@@ -282,6 +284,10 @@ namespace CS2MCP
             AddTunnelCut(cuts, hi);
             for (int i = 0; i + 1 < cuts.Count; i++)
             {
+                if ((i & 15) == 0)
+                {
+                    ThrowIfPlanCancelled(cancellationToken);
+                }
                 float c1 = cuts[i];
                 float c2 = cuts[i + 1];
                 float t1 = (c1 - a0) / (a1 - a0);
@@ -693,6 +699,10 @@ namespace CS2MCP
                 Mod.Log.Info("city-maker plan snapshot reused (paused city snapshot)");
                 return cached;
             }
+            // Release the previous cache before copying the new arrays so two full
+            // terrain/water snapshots are never kept alive by the cache at once.
+            m_PlanSnapshot = null;
+            m_PlanSnapshotCity = Entity.Null;
             CityPlanBaseSnapshot snapshot = CapturePlanSnapshot(city);
             m_PlanSnapshot = snapshot;
             m_PlanSnapshotCity = city;
@@ -1023,7 +1033,7 @@ namespace CS2MCP
                 horizontalRuns[(int)line.Coord] = BuildWaterRuns(
                     surface, waterDepth, maxWaterWidth, sampleStep, minX, maxX, line.Coord, true,
                     waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical,
-                    ref fallbackShoreHorizontal, ref fallbackShoreVertical);
+                    ref fallbackShoreHorizontal, ref fallbackShoreVertical, cancellationToken);
             }
             var verticalRuns = new Dictionary<int, List<CityWaterRun>>();
             foreach (CityGridLine line in xLines)
@@ -1032,7 +1042,7 @@ namespace CS2MCP
                 verticalRuns[(int)line.Coord] = BuildWaterRuns(
                     surface, waterDepth, maxWaterWidth, sampleStep, minZ, maxZ, line.Coord, false,
                     waterLabels, labelToComponent, corridors, ref fallbackHorizontal, ref fallbackVertical,
-                    ref fallbackShoreHorizontal, ref fallbackShoreVertical);
+                    ref fallbackShoreHorizontal, ref fallbackShoreVertical, cancellationToken);
             }
 
             // Build grid edges, classify terrain/water, and find obstacle crossings.
@@ -1551,8 +1561,13 @@ namespace CS2MCP
             int countSurface = 0, countTunnelCrossing = 0, countTunnelCorridor = 0, countTunnelConflict = 0;
             int countBlockedObstacle = 0, countBlockedObstacleNearby = 0, countBlockedWaterBank = 0, countBlockedRiver = 0, countBlockedBuilding = 0, countBlockedExistingRoad = 0, countBigWater = 0, countShoreBigWater = 0, countSteep = 0;
             float lengthSurface = 0f, lengthTunnel = 0f;
+            int statEdgeIndex = 0;
             foreach (CityGridEdge edge in edges)
             {
+                if ((statEdgeIndex++ & 31) == 0)
+                {
+                    ThrowIfPlanCancelled(cancellationToken);
+                }
                 float length = math.distance(new float2(edge.X1, edge.Z1), new float2(edge.X2, edge.Z2));
                 if (edge.BigWater)
                 {
@@ -1651,6 +1666,7 @@ namespace CS2MCP
             var tunnelPlanResults = new List<object>();
             foreach (CityTunnelPlan cityPlan in tunnelPlans)
             {
+                ThrowIfPlanCancelled(cancellationToken);
                 TunnelPlanData tp = cityPlan.Plan;
                 object tunnelSegments = null;
                 if (includeSegments)
@@ -1699,8 +1715,13 @@ namespace CS2MCP
             if (includePieces)
             {
                 pieceResults = new List<object>();
+                int pieceEdgeIndex = 0;
                 foreach (CityGridEdge edge in edges)
                 {
+                    if ((pieceEdgeIndex++ & 31) == 0)
+                    {
+                        ThrowIfPlanCancelled(cancellationToken);
+                    }
                     if (edge.BigWater || edge.ShoreBigWater || edge.Steep || edge.BuildingBlocked || edge.ExistingRoadBlocked
                         || edge.ObstacleBlocked || edge.WaterBankBlocked || edge.TunnelReplaced
                         || edge.TunnelConflictRemoved || edge.Selected || edge.HasObstacle || edge.HasRiver)
@@ -1746,13 +1767,15 @@ namespace CS2MCP
                 }
                 foreach (CityTunnelPlan cityPlan in tunnelPlans)
                 {
+                    ThrowIfPlanCancelled(cancellationToken);
                     string prefabName = PrefabOf(cityPlan.Crossing.Level);
                     string group = "tunnel:" + cityPlan.Crossing.Kind;
                     float planJunctionClearance = math.max(junctionClearance,
                         RoadHalfWidthOf(cityPlan.Crossing.Level) + MaxRoadHalfWidth + 12f);
                     foreach (TunnelPlanSegment seg in cityPlan.Plan.Segments)
                     {
-                        AddTunnelSegmentPieces(pieceResults, group, prefabName, seg, xLines, zLines, heightData, planJunctionClearance);
+                        AddTunnelSegmentPieces(pieceResults, group, prefabName, seg, xLines, zLines,
+                            heightData, planJunctionClearance, cancellationToken);
                     }
                 }
                 if (CityPlanLimits.ExceedsPieceLimit(pieceResults.Count))
@@ -1763,6 +1786,7 @@ namespace CS2MCP
                 }
             }
 
+            ThrowIfPlanCancelled(cancellationToken);
             var demolitionResults = new List<object>();
             foreach (CityExistingRoad road in demolitionRoads)
             {
@@ -1945,7 +1969,8 @@ namespace CS2MCP
             ref int fallbackHorizontal,
             ref int fallbackVertical,
             ref int fallbackShoreHorizontal,
-            ref int fallbackShoreVertical)
+            ref int fallbackShoreVertical,
+            CancellationToken cancellationToken)
         {
             var runs = new List<CityWaterRun>();
             int sampleCount = math.max(2, (int)math.ceil((to - from) / sampleStep) + 1);
@@ -1953,6 +1978,10 @@ namespace CS2MCP
             int runStart = -1;
             for (int i = 0; i < sampleCount; i++)
             {
+                if ((i & 63) == 0)
+                {
+                    ThrowIfPlanCancelled(cancellationToken);
+                }
                 float s = from + i * step;
                 float x = horizontal ? s : fixedCoord;
                 float z = horizontal ? fixedCoord : s;

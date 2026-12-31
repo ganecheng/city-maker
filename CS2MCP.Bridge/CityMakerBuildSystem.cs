@@ -37,6 +37,8 @@ namespace CS2MCP
         private GridJob m_DemolitionJob;
         private BridgeRequest m_PlanRequest;
         private string m_PlanQuery = "";
+        private float m_PlanStartedAt;
+        private const float PlanTimeoutSeconds = 60f;
         private JArray m_PendingDemolitions;
         private int m_DemolitionIndex;
         private int m_DemolitionWaitFrames;
@@ -49,6 +51,8 @@ namespace CS2MCP
         private string m_LedgerCity;
         private bool m_LedgerCorrupt;
         private string m_LedgerCorruptReason = "";
+        private bool m_LedgerDirty;
+        private string m_LedgerDirtyReason = "";
         private string m_LedgerSaveError = "";
         private JArray m_Failures = new JArray();
         private JArray m_DemolishedRoads = new JArray();
@@ -112,6 +116,7 @@ namespace CS2MCP
             m_DemolitionJob = null;
             m_PlanRequest = null;
             m_PlanQuery = "";
+            m_PlanStartedAt = 0f;
             m_PendingDemolitions = null;
             m_DemolitionIndex = 0;
             m_DemolitionWaitFrames = 0;
@@ -121,6 +126,8 @@ namespace CS2MCP
             m_LedgerCity = null;
             m_LedgerCorrupt = false;
             m_LedgerCorruptReason = "";
+            m_LedgerDirty = false;
+            m_LedgerDirtyReason = "";
             m_LedgerSaveError = "";
             m_Failures = new JArray();
             m_DemolishedRoads = new JArray();
@@ -162,6 +169,7 @@ namespace CS2MCP
             }
             m_Simulation.selectedSpeed = m_SavedSpeed;
             m_PausedByUs = false;
+            ClearLedgerDirty();
         }
 
         private static string SanitizeFileName(string name)
@@ -195,6 +203,37 @@ namespace CS2MCP
                 "ModsData",
                 "CityMaker",
                 "ledger-" + SanitizeFileName(cityName) + ".json");
+        }
+
+        private void MarkLedgerDirty(string reason)
+        {
+            if (string.IsNullOrEmpty(m_LedgerCity))
+            {
+                return;
+            }
+            try
+            {
+                LedgerDirtyMarker.Mark(GetLedgerPath(m_LedgerCity), reason);
+            }
+            catch (Exception e)
+            {
+                m_LedgerSaveError = $"{e.GetType().Name}: {e.Message}";
+                NotifyStatusChanged();
+                Mod.Log.Warn($"city-maker ledger dirty marker write failed for '{m_LedgerCity}': {e.GetType().Name}: {e.Message}");
+            }
+        }
+
+        private void ClearLedgerDirty()
+        {
+            if (string.IsNullOrEmpty(m_LedgerCity) || m_LedgerCorrupt || m_LedgerDirty
+                || !string.IsNullOrEmpty(m_LedgerSaveError))
+            {
+                return;
+            }
+            if (!LedgerDirtyMarker.Clear(GetLedgerPath(m_LedgerCity)))
+            {
+                Mod.Log.Warn($"city-maker ledger dirty marker clear failed for '{m_LedgerCity}'");
+            }
         }
 
         private void EnsureLedgerLoaded()
@@ -258,11 +297,21 @@ namespace CS2MCP
             m_DemolishedRoads = new JArray();
             m_LedgerCorrupt = false;
             m_LedgerCorruptReason = "";
+            m_LedgerDirty = false;
+            m_LedgerDirtyReason = "";
             m_LedgerSaveError = "";
             string path = GetLedgerPath(cityName);
             string backupPath = path + ".bak";
+            string dirtyReason = LedgerDirtyMarker.TryRead(path);
+            bool hadDirtyMarker = dirtyReason != null;
             if (!File.Exists(path) && !File.Exists(backupPath))
             {
+                if (hadDirtyMarker)
+                {
+                    m_LedgerDirty = true;
+                    m_LedgerDirtyReason = dirtyReason;
+                    Mod.Log.Warn($"city-maker ledger dirty marker found for '{cityName}' without ledger file: {dirtyReason}");
+                }
                 NotifyStatusChanged();
                 return;
             }
@@ -293,6 +342,12 @@ namespace CS2MCP
                         Mod.Log.Info(
                             $"city-maker ledger loaded for '{cityName}': {m_Ledger.Count} roads, " +
                             $"{m_DemolishedRoads.Count} demolished");
+                        if (hadDirtyMarker)
+                        {
+                            m_LedgerDirty = true;
+                            m_LedgerDirtyReason = dirtyReason;
+                            Mod.Log.Warn($"city-maker ledger dirty marker found for '{cityName}': {dirtyReason}");
+                        }
                         NotifyStatusChanged();
                         return;
                     }
@@ -312,6 +367,11 @@ namespace CS2MCP
             m_LedgerCorruptReason = lastError != null
                 ? $"{lastError.GetType().Name}: {lastError.Message}"
                 : "unreadable ledger";
+            if (hadDirtyMarker)
+            {
+                m_LedgerDirty = true;
+                m_LedgerDirtyReason = dirtyReason;
+            }
             Mod.Log.Warn(
                 $"city-maker ledger corrupt for '{cityName}': {m_LedgerCorruptReason}; " +
                 "generation blocked. Inspect or move the ledger/.bak files to continue.");
@@ -498,6 +558,11 @@ namespace CS2MCP
                 error = $"当前城市账本损坏，已阻止生成：{m_LedgerCorruptReason}";
                 return false;
             }
+            if (m_LedgerDirty)
+            {
+                error = $"当前城市账本上次保存未完成（dirty），已阻止生成：{m_LedgerDirtyReason}";
+                return false;
+            }
             if (!string.IsNullOrEmpty(m_LedgerSaveError))
             {
                 error = $"当前城市账本保存失败，已阻止生成：{m_LedgerSaveError}";
@@ -526,6 +591,7 @@ namespace CS2MCP
                 m_PlanRequest.Cancel();
                 m_PlanRequest = null;
                 m_PlanQuery = "";
+                m_PlanStartedAt = 0f;
                 m_State = "cancelled";
                 m_Message = "已停止";
                 RestoreSimulation();
@@ -617,23 +683,42 @@ namespace CS2MCP
             // Drop the cached snapshot immediately so later edits cannot reuse it.
             m_Handlers.InvalidateCityPlanSnapshot();
             m_PlanRequest = request;
+            m_PlanStartedAt = UnityEngine.Time.realtimeSinceStartup;
             return true;
         }
 
         private void StepPendingPlan()
         {
-            if (m_PlanRequest == null || !m_PlanRequest.IsCompleted)
+            if (m_PlanRequest == null)
             {
+                return;
+            }
+            if (!m_PlanRequest.IsCompleted)
+            {
+                if (UnityEngine.Time.realtimeSinceStartup - m_PlanStartedAt < PlanTimeoutSeconds)
+                {
+                    return;
+                }
+                Mod.Log.Warn($"city-maker internal plan timed out after {PlanTimeoutSeconds:F0}s");
+                m_PlanRequest.Cancel();
+                m_PlanRequest = null;
+                m_PlanStartedAt = 0f;
+                m_State = "failed";
+                m_Message = $"规划超时（超过 {PlanTimeoutSeconds:F0} 秒），已取消";
+                RestoreSimulation();
+                NotifyStatusChanged();
                 return;
             }
             BridgeRequest request = m_PlanRequest;
             m_PlanRequest = null;
+            m_PlanStartedAt = 0f;
             CompletePlanning(request.Result, out string _);
         }
 
         private bool CompletePlanning(BridgeResponse response, out string error)
         {
             error = null;
+            m_PlanStartedAt = 0f;
             GridJob job = ParsePlanResponse(response, out error);
             if (job == null)
             {
@@ -649,6 +734,16 @@ namespace CS2MCP
             m_LastTotal = job.Pieces.Count;
             m_LastBuilt = 0;
             m_LastFailed = 0;
+            MarkLedgerDirty("build started");
+            if (!string.IsNullOrEmpty(m_LedgerSaveError))
+            {
+                m_State = "failed";
+                m_Message = $"无法写入账本 dirty 标记：{m_LedgerSaveError}";
+                RestoreSimulation();
+                NotifyStatusChanged();
+                error = m_Message;
+                return false;
+            }
             Mod.Log.Info($"city-maker build submitted: {job.Pieces.Count} pieces via batch definitions (query='{m_PlanQuery}')");
             if (m_PendingDemolitions != null && m_PendingDemolitions.Count > 0)
             {
@@ -1101,6 +1196,7 @@ namespace CS2MCP
                 if (m_PausedByUs || m_State == "planning" || m_State == "running" || m_State == "stopping")
                 {
                     m_PlanRequest = null;
+                    m_PlanStartedAt = 0f;
                     m_Job = null;
                     m_DemolitionJob = null;
                     m_PendingDemolitions = null;
@@ -1201,6 +1297,8 @@ namespace CS2MCP
                 ["demolished"] = m_DemolishedRoads.Count,
                 ["ledgerCorrupt"] = m_LedgerCorrupt,
                 ["ledgerCorruptReason"] = m_LedgerCorrupt ? (m_LedgerCorruptReason ?? "") : "",
+                ["ledgerDirty"] = m_LedgerDirty,
+                ["ledgerDirtyReason"] = m_LedgerDirty ? (m_LedgerDirtyReason ?? "") : "",
                 ["ledgerSaveError"] = m_LedgerSaveError ?? "",
                 ["configIssue"] = CityMakerConfig.LastIssue ?? "",
                 ["failures"] = failures,
