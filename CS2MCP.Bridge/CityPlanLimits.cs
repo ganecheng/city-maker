@@ -43,8 +43,7 @@ namespace CS2MCP
         public const int MinSampleStep = 5;
         public const int MaxSampleStep = 100;
         public const int MinServiceSpacing = 200;
-        public const int MaxServiceSpacing = 5000;
-        public const int DefaultServiceSpacing = 1000;
+        public const int MaxServiceSpacing = 50000;
 
         public static float Clamp(float value, float min, float max)
         {

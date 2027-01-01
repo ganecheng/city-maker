@@ -15,17 +15,20 @@ using Unity.Mathematics;
 namespace CS2MCP
 {
     /// <summary>
-    /// Phase 2: public service buildings placed beside surface roads at a fixed
-    /// interval. Types come strictly from CityMakerServiceTypes.All and cycle
-    /// in order; placement reuses BridgeToolSystem's object tool pipeline.
+    /// Phase 2: public service buildings placed beside surface roads. Types come
+    /// strictly from CityMakerServiceTypes.All and each type uses its own
+    /// configured spacing interval; placement reuses BridgeToolSystem's object
+    /// tool pipeline.
     /// </summary>
     public sealed partial class CityMakerBuildSystem
     {
         private const float ServiceSpatialCellSize = 64f;
         private const float ServiceRoadOverlapTolerance = 0.05f;
         private const float ServiceBuildingClearance = 1f;
+        private const float ServiceCrossTypeClearance = 400f;
         private const float ServiceWorldHalfExtent = 7160f;
-        private const int ServiceMaxEmptySlotsPerType = 80;
+        private const int ServiceCandidatesPerCell = 8;
+        private const int ServiceCandidateBudgetPerType = 600;
 
         private sealed class ServiceTypeAsset
         {
@@ -47,6 +50,7 @@ namespace CS2MCP
             public float RoadWidth;
             public float MidX;
             public float MidZ;
+            public int TypeIndex;
         }
 
         private sealed class ServiceRoadCandidateEntry
@@ -57,7 +61,6 @@ namespace CS2MCP
             public float RoadWidth;
             public float MidX;
             public float MidZ;
-            public float SortCoord;
         }
 
         private sealed class ServiceRoadSample
@@ -71,6 +74,12 @@ namespace CS2MCP
         {
             public float2 Center;
             public float Radius;
+        }
+
+        private sealed class ServicePlacedPoint
+        {
+            public float2 Center;
+            public int TypeIndex;
         }
 
         private sealed class ServicePlacementAttempt
@@ -87,12 +96,9 @@ namespace CS2MCP
         {
             public List<ServiceSlot> Slots = new List<ServiceSlot>();
             public int SlotIndex;
-            public int TypeIndex;
             public int Processed;
             public int Built;
             public int Failed;
-            public int EmptySlotsForType;
-            public bool SkipCurrentType;
             public bool StopRequested;
             public string Message = "";
             public JArray Failures = new JArray();
@@ -103,6 +109,8 @@ namespace CS2MCP
             public bool SlotPrepared;
             public Dictionary<long, List<ServiceRoadSample>> RoadSamples = new Dictionary<long, List<ServiceRoadSample>>();
             public Dictionary<long, List<ServiceBuildingCircle>> Buildings = new Dictionary<long, List<ServiceBuildingCircle>>();
+            public List<ServicePlacedPoint> PlacedServices = new List<ServicePlacedPoint>();
+            public int[] TypeSpacings;
         }
 
         private EntityQuery m_ServiceBuildingQuery;
@@ -203,11 +211,17 @@ namespace CS2MCP
             }
             m_Handlers = handlers;
 
-            int spacing = CityPlanLimits.DefaultServiceSpacing;
             CityMakerConfig config = CityMakerConfig.Load();
-            if (config != null && config.ServiceSpacing > 0)
+            var spacings = new int[CityMakerServiceTypes.All.Length];
+            for (int i = 0; i < CityMakerServiceTypes.All.Length; i++)
             {
-                spacing = ConfigSpacingOrDefault(config.ServiceSpacing);
+                CityMakerServiceTypes.ServiceType type = CityMakerServiceTypes.All[i];
+                int value = config != null ? config.GetServiceSpacing(type.ConfigKey) : 0;
+                if (value <= 0)
+                {
+                    value = type.DefaultSpacing;
+                }
+                spacings[i] = CityPlanLimits.ClampServiceSpacing(value);
             }
             if (!string.IsNullOrEmpty(query))
             {
@@ -215,15 +229,29 @@ namespace CS2MCP
                 ParseQuery(query, queryRequest.Query);
                 if (queryRequest.TryGetInt("serviceSpacing", out int overrideSpacing) && overrideSpacing > 0)
                 {
-                    spacing = overrideSpacing;
+                    for (int i = 0; i < spacings.Length; i++)
+                    {
+                        spacings[i] = overrideSpacing;
+                    }
+                }
+                for (int i = 0; i < CityMakerServiceTypes.All.Length; i++)
+                {
+                    if (queryRequest.TryGetInt(CityMakerServiceTypes.All[i].ConfigKey, out int typeSpacing)
+                        && typeSpacing > 0)
+                    {
+                        spacings[i] = typeSpacing;
+                    }
                 }
             }
-            spacing = CityPlanLimits.ClampServiceSpacing(spacing);
+            for (int i = 0; i < spacings.Length; i++)
+            {
+                spacings[i] = CityPlanLimits.ClampServiceSpacing(spacings[i]);
+            }
 
             PauseSimulation();
             try
             {
-                ServiceJob job = BuildServiceJob(spacing);
+                ServiceJob job = BuildServiceJob(spacings);
                 if (job == null || job.Slots.Count == 0)
                 {
                     error = "未找到可用的地面道路";
@@ -249,7 +277,7 @@ namespace CS2MCP
                     NotifyStatusChanged();
                     return false;
                 }
-                Mod.Log.Info($"city-maker services started: {job.Slots.Count} slots, spacing {spacing} m");
+                Mod.Log.Info($"city-maker services started: {job.Slots.Count} slots");
                 NotifyStatusChanged();
                 return true;
             }
@@ -266,15 +294,13 @@ namespace CS2MCP
             }
         }
 
-        private static int ConfigSpacingOrDefault(int value)
+        private ServiceJob BuildServiceJob(int[] spacings)
         {
-            return CityPlanLimits.ClampServiceSpacing(value);
-        }
-
-        private ServiceJob BuildServiceJob(int spacing)
-        {
-            var job = new ServiceJob();
-            var groups = new Dictionary<string, List<ServiceRoadCandidateEntry>>(StringComparer.Ordinal);
+            var job = new ServiceJob
+            {
+                TypeSpacings = spacings,
+            };
+            var entries = new List<ServiceRoadCandidateEntry>();
             PrefabSystem prefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
 
             using (NativeArray<Entity> edges = m_RoadEdgeQuery.ToEntityArray(Allocator.Temp))
@@ -345,31 +371,7 @@ namespace CS2MCP
 
                     Bezier4x3 bezier = curve.m_Bezier;
                     float3 mid = MathUtils.Position(bezier, 0.5f);
-                    float dx = bezier.d.x - bezier.a.x;
-                    float dz = bezier.d.z - bezier.a.z;
-                    string key;
-                    float sortCoord;
-                    if (math.abs(dx) >= math.abs(dz) * 3f)
-                    {
-                        key = "H:" + (int)System.Math.Round(mid.z);
-                        sortCoord = mid.x;
-                    }
-                    else if (math.abs(dz) >= math.abs(dx) * 3f)
-                    {
-                        key = "V:" + (int)System.Math.Round(mid.x);
-                        sortCoord = mid.z;
-                    }
-                    else
-                    {
-                        key = "E:" + edge.Index;
-                        sortCoord = 0f;
-                    }
-                    if (!groups.TryGetValue(key, out List<ServiceRoadCandidateEntry> list))
-                    {
-                        list = new List<ServiceRoadCandidateEntry>();
-                        groups[key] = list;
-                    }
-                    list.Add(new ServiceRoadCandidateEntry
+                    entries.Add(new ServiceRoadCandidateEntry
                     {
                         Edge = edge,
                         Bezier = bezier,
@@ -377,46 +379,125 @@ namespace CS2MCP
                         RoadWidth = roadWidth,
                         MidX = mid.x,
                         MidZ = mid.z,
-                        SortCoord = sortCoord,
                     });
                 }
             }
 
-            foreach (KeyValuePair<string, List<ServiceRoadCandidateEntry>> pair in groups)
+            int typeCount = System.Math.Min(spacings.Length, CityMakerServiceTypes.All.Length);
+            for (int typeIndex = 0; typeIndex < typeCount; typeIndex++)
             {
-                List<ServiceRoadCandidateEntry> entries = pair.Value;
-                entries.Sort((a, b) => a.SortCoord.CompareTo(b.SortCoord));
-                bool hasLast = false;
-                float lastCoord = 0f;
+                int spacingValue = spacings[typeIndex];
+                if (spacingValue <= 0)
+                {
+                    continue;
+                }
+                float spacing = spacingValue;
+                float2 anchor = ServiceTypeAnchor(typeIndex);
+                var cells = new Dictionary<long, List<ServiceRoadCandidateEntry>>();
                 foreach (ServiceRoadCandidateEntry entry in entries)
                 {
-                    if (hasLast && math.abs(entry.SortCoord - lastCoord) < spacing - 0.25f)
+                    int cx = (int)math.floor((entry.MidX - anchor.x) / spacing);
+                    int cz = (int)math.floor((entry.MidZ - anchor.y) / spacing);
+                    long key = ServiceCellKey(cx, cz);
+                    if (!cells.TryGetValue(key, out List<ServiceRoadCandidateEntry> cell))
                     {
-                        continue;
+                        cell = new List<ServiceRoadCandidateEntry>();
+                        cells[key] = cell;
                     }
-                    float3 mid = MathUtils.Position(entry.Bezier, 0.5f);
-                    job.Slots.Add(new ServiceSlot
+                    cell.Add(entry);
+                }
+                float minCandidateGap = spacing / 5f;
+                int maxPerCell = System.Math.Max(1,
+                    System.Math.Min(ServiceCandidatesPerCell,
+                        ServiceCandidateBudgetPerType / System.Math.Max(1, cells.Count)));
+                foreach (List<ServiceRoadCandidateEntry> cell in cells.Values)
+                {
+                    cell.Sort((a, b) =>
                     {
-                        Edge = entry.Edge,
-                        Bezier = entry.Bezier,
-                        Length = entry.Length,
-                        RoadWidth = entry.RoadWidth,
-                        MidX = mid.x,
-                        MidZ = mid.z,
+                        float da = math.distance(new float2(a.MidX, a.MidZ), anchor);
+                        float db = math.distance(new float2(b.MidX, b.MidZ), anchor);
+                        return da.CompareTo(db);
                     });
-                    hasLast = true;
-                    lastCoord = entry.SortCoord;
+                    var chosen = new List<ServiceRoadCandidateEntry>();
+                    foreach (ServiceRoadCandidateEntry entry in cell)
+                    {
+                        float2 point = new float2(entry.MidX, entry.MidZ);
+                        bool dispersed = true;
+                        foreach (ServiceRoadCandidateEntry picked in chosen)
+                        {
+                            if (math.distance(point, new float2(picked.MidX, picked.MidZ)) < minCandidateGap)
+                            {
+                                dispersed = false;
+                                break;
+                            }
+                        }
+                        if (!dispersed)
+                        {
+                            continue;
+                        }
+                        chosen.Add(entry);
+                        job.Slots.Add(new ServiceSlot
+                        {
+                            Edge = entry.Edge,
+                            Bezier = entry.Bezier,
+                            Length = entry.Length,
+                            RoadWidth = entry.RoadWidth,
+                            MidX = entry.MidX,
+                            MidZ = entry.MidZ,
+                            TypeIndex = typeIndex,
+                        });
+                        if (chosen.Count >= maxPerCell)
+                        {
+                            break;
+                        }
+                    }
                 }
             }
 
+            var typeRadii = new float[CityMakerServiceTypes.All.Length];
+            for (int i = 0; i < CityMakerServiceTypes.All.Length; i++)
+            {
+                ServiceTypeAsset asset = ResolveServiceAsset(CityMakerServiceTypes.All[i]);
+                typeRadii[i] = asset.Missing ? 0f : asset.Radius;
+            }
             job.Slots.Sort((a, b) =>
             {
+                float radiusA = a.TypeIndex >= 0 && a.TypeIndex < typeRadii.Length ? typeRadii[a.TypeIndex] : 0f;
+                float radiusB = b.TypeIndex >= 0 && b.TypeIndex < typeRadii.Length ? typeRadii[b.TypeIndex] : 0f;
+                int byRadius = radiusB.CompareTo(radiusA);
+                if (byRadius != 0)
+                {
+                    return byRadius;
+                }
+                float2 anchorA = ServiceTypeAnchor(a.TypeIndex);
+                float2 anchorB = ServiceTypeAnchor(b.TypeIndex);
+                float distanceA = math.distance(new float2(a.MidX, a.MidZ), anchorA);
+                float distanceB = math.distance(new float2(b.MidX, b.MidZ), anchorB);
+                int byAnchor = distanceA.CompareTo(distanceB);
+                if (byAnchor != 0)
+                {
+                    return byAnchor;
+                }
                 int byZ = a.MidZ.CompareTo(b.MidZ);
-                return byZ != 0 ? byZ : a.MidX.CompareTo(b.MidX);
+                if (byZ != 0)
+                {
+                    return byZ;
+                }
+                int byX = a.MidX.CompareTo(b.MidX);
+                return byX != 0 ? byX : a.TypeIndex.CompareTo(b.TypeIndex);
             });
 
             AddExistingBuildingsToServiceIndex(job.Buildings);
             return job;
+        }
+
+        private static float2 ServiceTypeAnchor(int typeIndex)
+        {
+            float fx = ((typeIndex + 0.5f) * 0.6180339887f) % 1f;
+            float fz = ((typeIndex + 0.5f) * 0.3819660113f) % 1f;
+            if (fx < 0f) fx += 1f;
+            if (fz < 0f) fz += 1f;
+            return new float2((fx - 0.5f) * 10000f, (fz - 0.5f) * 10000f);
         }
 
         private static float2 ServiceTangentOf(Bezier4x3 bezier)
@@ -706,6 +787,35 @@ namespace CS2MCP
             return false;
         }
 
+        private static bool ServicePositionBlockedBySpacing(
+            ServiceJob job,
+            float3 position,
+            int typeIndex,
+            int spacing)
+        {
+            if (job.PlacedServices == null || job.PlacedServices.Count == 0)
+            {
+                return false;
+            }
+            float2 point = new float2(position.x, position.z);
+            foreach (ServicePlacedPoint placed in job.PlacedServices)
+            {
+                float distance = math.distance(point, placed.Center);
+                if (placed.TypeIndex == typeIndex)
+                {
+                    if (distance < spacing - 0.5f)
+                    {
+                        return true;
+                    }
+                }
+                else if (distance < ServiceCrossTypeClearance)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void PrepareServiceSlot(ServiceJob job)
         {
             job.Attempts.Clear();
@@ -715,17 +825,16 @@ namespace CS2MCP
                 return;
             }
             ServiceSlot slot = job.Slots[job.SlotIndex];
-            if (job.TypeIndex < 0 || job.TypeIndex >= CityMakerServiceTypes.All.Length)
+            if (slot.TypeIndex < 0 || slot.TypeIndex >= CityMakerServiceTypes.All.Length)
             {
-                job.TypeIndex = 0;
+                return;
             }
-            CityMakerServiceTypes.ServiceType type = CityMakerServiceTypes.All[job.TypeIndex];
+            CityMakerServiceTypes.ServiceType type = CityMakerServiceTypes.All[slot.TypeIndex];
             ServiceTypeAsset asset = ResolveServiceAsset(type);
             if (asset.Missing)
             {
                 RecordServiceFailure(job, asset.PrefabName, asset.Label, slot.MidX, slot.MidZ, "预制体不存在");
                 job.Failed++;
-                job.SkipCurrentType = true;
                 return;
             }
             if (asset.Width <= 0f || asset.Depth <= 0f)
@@ -746,6 +855,9 @@ namespace CS2MCP
             WaterSurfaceData<SurfaceWater> surfaceData = water.GetSurfaceData(out JobHandle waterDeps);
             waterDeps.Complete();
 
+            int typeSpacing = job.TypeSpacings != null && slot.TypeIndex < job.TypeSpacings.Length
+                ? job.TypeSpacings[slot.TypeIndex]
+                : CityPlanLimits.MinServiceSpacing;
             bool preferLeft = (job.SlotIndex & 1) == 0;
             for (int pass = 0; pass < 2; pass++)
             {
@@ -760,6 +872,10 @@ namespace CS2MCP
                     out float minX, out float maxX, out float minZ, out float maxZ);
                 if (minX < -ServiceWorldHalfExtent || maxX > ServiceWorldHalfExtent
                     || minZ < -ServiceWorldHalfExtent || maxZ > ServiceWorldHalfExtent)
+                {
+                    continue;
+                }
+                if (ServicePositionBlockedBySpacing(job, position, slot.TypeIndex, typeSpacing))
                 {
                     continue;
                 }
@@ -832,47 +948,13 @@ namespace CS2MCP
             return $"HTTP {response.Status}";
         }
 
-        private void FinishServiceSlot(ServiceJob job, bool placed)
-        {
-            if (placed)
-            {
-                AdvanceServiceSlot(job, true);
-                return;
-            }
-            bool limitReached = !job.SkipCurrentType
-                && job.EmptySlotsForType + 1 >= ServiceMaxEmptySlotsPerType;
-            if (limitReached)
-            {
-                if (job.TypeIndex >= 0 && job.TypeIndex < CityMakerServiceTypes.All.Length
-                    && job.SlotIndex >= 0 && job.SlotIndex < job.Slots.Count)
-                {
-                    CityMakerServiceTypes.ServiceType type = CityMakerServiceTypes.All[job.TypeIndex];
-                    ServiceSlot slot = job.Slots[job.SlotIndex];
-                    RecordServiceFailure(job, type.Prefab, type.Label, slot.MidX, slot.MidZ,
-                        "没有可容纳该建筑的临路位置");
-                    job.Failed++;
-                }
-            }
-            AdvanceServiceSlot(job, job.SkipCurrentType || limitReached);
-        }
-
-        private void AdvanceServiceSlot(ServiceJob job, bool advanceType)
+        private void FinishServiceSlot(ServiceJob job)
         {
             job.Processed++;
             job.SlotIndex++;
-            if (advanceType)
-            {
-                job.TypeIndex = (job.TypeIndex + 1) % CityMakerServiceTypes.All.Length;
-                job.EmptySlotsForType = 0;
-            }
-            else
-            {
-                job.EmptySlotsForType++;
-            }
             job.SlotPrepared = false;
             job.Attempts.Clear();
             job.AttemptIndex = 0;
-            job.SkipCurrentType = false;
             job.Message = $"正在建设公共服务 {job.Processed}/{job.Slots.Count}…";
         }
 
@@ -891,6 +973,11 @@ namespace CS2MCP
             {
                 Center = new float2(attempt.Position.x, attempt.Position.z),
                 Radius = attempt.Type.Radius + 0.5f,
+            });
+            job.PlacedServices.Add(new ServicePlacedPoint
+            {
+                Center = new float2(attempt.Position.x, attempt.Position.z),
+                TypeIndex = attempt.Slot.TypeIndex,
             });
         }
 
@@ -919,7 +1006,7 @@ namespace CS2MCP
                     job.AttemptIndex++;
                     if (job.AttemptIndex >= job.Attempts.Count)
                     {
-                        FinishServiceSlot(job, false);
+                        FinishServiceSlot(job);
                         NotifyStatusChanged();
                         return;
                     }
@@ -932,7 +1019,7 @@ namespace CS2MCP
                     if (response != null && response.Status == 200)
                     {
                         RecordServiceSuccess(job, attempt);
-                        FinishServiceSlot(job, true);
+                        FinishServiceSlot(job);
                         NotifyStatusChanged();
                         return;
                     }
@@ -942,7 +1029,7 @@ namespace CS2MCP
                     job.AttemptIndex++;
                     if (job.AttemptIndex >= job.Attempts.Count)
                     {
-                        FinishServiceSlot(job, false);
+                        FinishServiceSlot(job);
                         NotifyStatusChanged();
                         return;
                     }
@@ -963,12 +1050,11 @@ namespace CS2MCP
                 {
                     job.Attempts.Clear();
                     job.AttemptIndex = 0;
-                    job.SkipCurrentType = false;
                     PrepareServiceSlot(job);
                     job.SlotPrepared = true;
                     if (job.Attempts.Count == 0)
                     {
-                        FinishServiceSlot(job, false);
+                        FinishServiceSlot(job);
                         if (++emptySlotsThisFrame >= 8)
                         {
                             NotifyStatusChanged();
@@ -983,7 +1069,7 @@ namespace CS2MCP
                 }
                 if (job.AttemptIndex >= job.Attempts.Count)
                 {
-                    FinishServiceSlot(job, false);
+                    FinishServiceSlot(job);
                     if (++emptySlotsThisFrame >= 8)
                     {
                         NotifyStatusChanged();

@@ -51,7 +51,16 @@ namespace CS2MCP
             WaterDepthCm = 30;
             SampleStep = 15;
             AllowSteepCorridor = true;
-            ServiceSpacing = CityPlanLimits.DefaultServiceSpacing;
+            ServiceClinicSpacing = CityMakerServiceTypes.DefaultClinicSpacing;
+            ServiceHospitalSpacing = CityMakerServiceTypes.DefaultHospitalSpacing;
+            ServiceCrematoriumSpacing = CityMakerServiceTypes.DefaultCrematoriumSpacing;
+            ServiceElementarySchoolSpacing = CityMakerServiceTypes.DefaultElementarySchoolSpacing;
+            ServiceHighSchoolSpacing = CityMakerServiceTypes.DefaultHighSchoolSpacing;
+            ServiceUniversitySpacing = CityMakerServiceTypes.DefaultUniversitySpacing;
+            ServiceFireStationSpacing = CityMakerServiceTypes.DefaultFireStationSpacing;
+            ServicePoliceStationSpacing = CityMakerServiceTypes.DefaultPoliceStationSpacing;
+            ServiceParkSpacing = CityMakerServiceTypes.DefaultParkSpacing;
+            ServiceRadioTowerSpacing = CityMakerServiceTypes.DefaultRadioTowerSpacing;
         }
 
         [SettingsUISection(GroupRoads)]
@@ -114,7 +123,43 @@ namespace CS2MCP
 
         [SettingsUISection(GroupServices)]
         [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
-        public int ServiceSpacing { get; set; }
+        public int ServiceClinicSpacing { get; set; }
+
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServiceHospitalSpacing { get; set; }
+
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServiceCrematoriumSpacing { get; set; }
+
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServiceElementarySchoolSpacing { get; set; }
+
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServiceHighSchoolSpacing { get; set; }
+
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServiceUniversitySpacing { get; set; }
+
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServiceFireStationSpacing { get; set; }
+
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServicePoliceStationSpacing { get; set; }
+
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServiceParkSpacing { get; set; }
+
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServiceRadioTowerSpacing { get; set; }
 
         [SettingsUIButton]
         [SettingsUIConfirmation]
@@ -154,7 +199,16 @@ namespace CS2MCP
             WaterDepthCm = (int)Math.Round(config.WaterDepth * 100f);
             SampleStep = (int)Math.Round(config.SampleStep);
             AllowSteepCorridor = config.AllowSteepCorridor;
-            ServiceSpacing = config.ServiceSpacing;
+            ServiceClinicSpacing = config.ServiceClinicSpacing;
+            ServiceHospitalSpacing = config.ServiceHospitalSpacing;
+            ServiceCrematoriumSpacing = config.ServiceCrematoriumSpacing;
+            ServiceElementarySchoolSpacing = config.ServiceElementarySchoolSpacing;
+            ServiceHighSchoolSpacing = config.ServiceHighSchoolSpacing;
+            ServiceUniversitySpacing = config.ServiceUniversitySpacing;
+            ServiceFireStationSpacing = config.ServiceFireStationSpacing;
+            ServicePoliceStationSpacing = config.ServicePoliceStationSpacing;
+            ServiceParkSpacing = config.ServiceParkSpacing;
+            ServiceRadioTowerSpacing = config.ServiceRadioTowerSpacing;
         }
 
         private void CopyToConfig(CityMakerConfig config)
@@ -174,7 +228,16 @@ namespace CS2MCP
             config.WaterDepth = WaterDepthCm / 100f;
             config.SampleStep = SampleStep;
             config.AllowSteepCorridor = AllowSteepCorridor;
-            config.ServiceSpacing = ServiceSpacing;
+            config.ServiceClinicSpacing = ServiceClinicSpacing;
+            config.ServiceHospitalSpacing = ServiceHospitalSpacing;
+            config.ServiceCrematoriumSpacing = ServiceCrematoriumSpacing;
+            config.ServiceElementarySchoolSpacing = ServiceElementarySchoolSpacing;
+            config.ServiceHighSchoolSpacing = ServiceHighSchoolSpacing;
+            config.ServiceUniversitySpacing = ServiceUniversitySpacing;
+            config.ServiceFireStationSpacing = ServiceFireStationSpacing;
+            config.ServicePoliceStationSpacing = ServicePoliceStationSpacing;
+            config.ServiceParkSpacing = ServiceParkSpacing;
+            config.ServiceRadioTowerSpacing = ServiceRadioTowerSpacing;
         }
 
         public override void Apply()

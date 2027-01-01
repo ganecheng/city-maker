@@ -15,11 +15,15 @@ Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到
   +4 m）。
 - **挡路道路先拆后建**：隧道与既有普通道路冲突时，生成前先用游戏推土机管线拆除
   挡路道路；拆除记录写入账本 `demolished`，面板显示“已拆道路”。
-- **公共服务自动建设（第二阶段）**：沿地面道路每隔一段距离（默认 1000 m）自动
-  放置一座公共服务建筑，按固定清单循环：诊所、医院、火葬场、小学、中学、大学、
-  消防站、警察局、公园、无线电塔；清单外建筑不会自动生成。放置前会预检水域、
+- **公共服务自动建设（第二阶段）**：沿地面道路按每种建筑各自的间隔（默认值：
+  诊所 2000 m、医院 6000 m、火葬场 2000 m、小学 2000 m、中学 6000 m、大学 10000 m、
+  消防站 2000 m、警察局 2000 m、公园 1000 m、广播电视塔 2000 m）自动放置：
+  诊所、医院、火葬场、小学、中学、大学、消防站、警察局、公园、广播电视塔；清单外
+  建筑不会自动生成。
+  每种建筑独立按自己的间隔选点，按建筑实际中心校验二维最小距离（同类型至少为
+  配置间隔，不同类型至少 400 m），优先放置占地较大的类型；放置前会预检水域、
   道路与既有建筑占用，并在道路两侧依次尝试；大型建筑（如大学）普通 200 m 街区
-  放不下时会继续寻找可容纳的临路位置（如外围道路外侧）。结果写入账本
+  放不下时会使用外围道路外侧等可容纳位置。结果写入账本
   `services` / `servicesGenerated`，同城同样只生成一次。
 - **自动路口与解锁**：网格道路在路口自动连接；自动解锁全部地块/里程碑/预制体并开启
   无限资金。
@@ -63,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 - 停用模组：把 `Mods\CityMaker` 重命名为 `.CityMaker`。
 - 开发启动/设置备份恢复：`scripts\launch-game.ps1`。
 - 离线回归测试：`pwsh -NoProfile -ExecutionPolicy Bypass -File tests\bridge-regressions.ps1`
-  （12 项网格校验 + 86 项 P0/P1 回归检查；需要 PowerShell 7）。
+  （12 项网格校验 + 125 项 P0/P1 回归检查；需要 PowerShell 7）。
 - HTTP 集成测试（游戏内进入城市后运行）：`pwsh -File tests\citymaker-http-regressions.ps1`
   （27 项检查：single-flight、快照复用、规划取消、安全边界、NaN 回退、配置隔离与告警清除、dirty 清除接口）。
 
@@ -81,7 +85,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 配置文件：`%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\ModsData\CityMaker\config.json`
 
 推荐在 **选项 → city-maker** 中调整（含“重置为默认参数”），也可直接编辑
-`config.json`；配置版本为 v12，旧版本会自动迁移。
+`config.json`；配置版本为 v19，旧版本会自动迁移。
 
 | 字段                  | 默认值 | 说明 |
 | --------------------- | -----: | ---- |
@@ -100,9 +104,19 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 | `buildingClearance`   |      2 | 与建筑的额外净距（m） |
 | `avoidBuildings`      |   true | 是否避让建筑/设施 |
 | `allowSteepCorridor`  |   true | 是否允许隧道走廊跨陡坡 |
-| `serviceSpacing`      |   1000 | 公共服务建筑沿地面道路的间隔（m） |
+| `serviceClinicSpacing` | 2000 | 诊所沿地面道路的间隔（m） |
+| `serviceHospitalSpacing` | 6000 | 医院沿地面道路的间隔（m） |
+| `serviceCrematoriumSpacing` | 2000 | 火葬场沿地面道路的间隔（m） |
+| `serviceElementarySchoolSpacing` | 2000 | 小学沿地面道路的间隔（m） |
+| `serviceHighSchoolSpacing` | 6000 | 中学沿地面道路的间隔（m） |
+| `serviceUniversitySpacing` | 10000 | 大学沿地面道路的间隔（m） |
+| `serviceFireStationSpacing` | 2000 | 消防站沿地面道路的间隔（m） |
+| `servicePoliceStationSpacing` | 2000 | 警察局沿地面道路的间隔（m） |
+| `serviceParkSpacing` | 1000 | 公园沿地面道路的间隔（m） |
+| `serviceRadioTowerSpacing` | 2000 | 广播电视塔沿地面道路的间隔（m） |
 
-- 间距范围 `200..3000 / 200..2000 / 200..1000 m`（0 表示关闭该级）；其余参数范围由
+- 间距范围 `200..3000 / 200..2000 / 200..1000 m`（0 表示关闭该级），公共服务各间隔
+  范围 `200..50000 m`；其余参数范围由
   `CityPlanLimits` 统一供 Config/Options/查询共用，Sanitize 改动会自动写回配置；网格
   硬上限为 100 线/轴、15000 边、30000 个零件，超限时 `/plan/city` 返回 400。
 - `config.json` / 账本写入为原子替换；主文件损坏时尝试 `.bak` 恢复，无法恢复的配置

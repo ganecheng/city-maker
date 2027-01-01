@@ -394,7 +394,7 @@ export const CityMakerTopLeft = () => {
                       variant="primary"
                       disabled={busy || ledgerBlocked}
                       onSelect={() => trigger("CityMaker", "startServices", "")}
-                      tooltipLabel="沿地面道路每隔一段距离生成一座公共服务建筑"
+                      tooltipLabel="沿地面道路按各建筑类型的间隔生成公共服务建筑"
                     >
                       开始生成公共服务
                     </Button>
@@ -407,11 +407,11 @@ export const CityMakerTopLeft = () => {
                 )}
                 {!service.generated && built && (
                   <Tooltip
-                    tooltip="按 诊所 → 医院 → 火葬场 → 小学 → 中学 → 大学 → 消防站 → 警察局 → 公园 → 无线电塔 循环，只建清单内建筑；间隔在 选项 → city-maker 中调整。"
+                    tooltip="诊所、医院、火葬场、小学、中学、大学、消防站、警察局、公园、广播电视塔各自按独立间隔沿地面道路放置，只建清单内建筑；间隔在 选项 → city-maker 中调整。"
                     direction="down"
                   >
                     <div className={styles.singleLine + " " + styles.hint}>
-                      按清单循环放置，间隔在 选项 → city-maker 中调整。
+                      每种建筑按各自间隔放置，间隔在 选项 → city-maker 中调整。
                     </div>
                   </Tooltip>
                 )}

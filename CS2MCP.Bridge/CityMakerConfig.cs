@@ -12,7 +12,7 @@ namespace CS2MCP
     /// </summary>
     public sealed class CityMakerConfig
     {
-        public const int CurrentVersion = 12;
+        public const int CurrentVersion = 19;
         public static string LastIssue { get; private set; } = "";
         private static bool s_SuppressIssueClear;
 
@@ -36,7 +36,16 @@ namespace CS2MCP
         public float EdgeMargin = 600f;
         public float ObstacleClearance = 8f;
         public float RiverBankClearance = 8f;
-        public int ServiceSpacing = CityPlanLimits.DefaultServiceSpacing;
+        public int ServiceClinicSpacing = CityMakerServiceTypes.DefaultClinicSpacing;
+        public int ServiceHospitalSpacing = CityMakerServiceTypes.DefaultHospitalSpacing;
+        public int ServiceCrematoriumSpacing = CityMakerServiceTypes.DefaultCrematoriumSpacing;
+        public int ServiceElementarySchoolSpacing = CityMakerServiceTypes.DefaultElementarySchoolSpacing;
+        public int ServiceHighSchoolSpacing = CityMakerServiceTypes.DefaultHighSchoolSpacing;
+        public int ServiceUniversitySpacing = CityMakerServiceTypes.DefaultUniversitySpacing;
+        public int ServiceFireStationSpacing = CityMakerServiceTypes.DefaultFireStationSpacing;
+        public int ServicePoliceStationSpacing = CityMakerServiceTypes.DefaultPoliceStationSpacing;
+        public int ServiceParkSpacing = CityMakerServiceTypes.DefaultParkSpacing;
+        public int ServiceRadioTowerSpacing = CityMakerServiceTypes.DefaultRadioTowerSpacing;
 
         public static string ConfigPath
         {
@@ -69,8 +78,35 @@ namespace CS2MCP
                 EdgeMargin = EdgeMargin,
                 ObstacleClearance = ObstacleClearance,
                 RiverBankClearance = RiverBankClearance,
-                ServiceSpacing = ServiceSpacing,
+                ServiceClinicSpacing = ServiceClinicSpacing,
+                ServiceHospitalSpacing = ServiceHospitalSpacing,
+                ServiceCrematoriumSpacing = ServiceCrematoriumSpacing,
+                ServiceElementarySchoolSpacing = ServiceElementarySchoolSpacing,
+                ServiceHighSchoolSpacing = ServiceHighSchoolSpacing,
+                ServiceUniversitySpacing = ServiceUniversitySpacing,
+                ServiceFireStationSpacing = ServiceFireStationSpacing,
+                ServicePoliceStationSpacing = ServicePoliceStationSpacing,
+                ServiceParkSpacing = ServiceParkSpacing,
+                ServiceRadioTowerSpacing = ServiceRadioTowerSpacing,
             };
+        }
+
+        public int GetServiceSpacing(string configKey)
+        {
+            switch (configKey)
+            {
+                case "serviceClinicSpacing": return ServiceClinicSpacing;
+                case "serviceHospitalSpacing": return ServiceHospitalSpacing;
+                case "serviceCrematoriumSpacing": return ServiceCrematoriumSpacing;
+                case "serviceElementarySchoolSpacing": return ServiceElementarySchoolSpacing;
+                case "serviceHighSchoolSpacing": return ServiceHighSchoolSpacing;
+                case "serviceUniversitySpacing": return ServiceUniversitySpacing;
+                case "serviceFireStationSpacing": return ServiceFireStationSpacing;
+                case "servicePoliceStationSpacing": return ServicePoliceStationSpacing;
+                case "serviceParkSpacing": return ServiceParkSpacing;
+                case "serviceRadioTowerSpacing": return ServiceRadioTowerSpacing;
+                default: return 0;
+            }
         }
 
         public bool Sanitize()
@@ -88,7 +124,16 @@ namespace CS2MCP
             float oldEdgeMargin = EdgeMargin;
             float oldObstacleClearance = ObstacleClearance;
             float oldRiverBankClearance = RiverBankClearance;
-            int oldServiceSpacing = ServiceSpacing;
+            int oldServiceClinicSpacing = ServiceClinicSpacing;
+            int oldServiceHospitalSpacing = ServiceHospitalSpacing;
+            int oldServiceCrematoriumSpacing = ServiceCrematoriumSpacing;
+            int oldServiceElementarySchoolSpacing = ServiceElementarySchoolSpacing;
+            int oldServiceHighSchoolSpacing = ServiceHighSchoolSpacing;
+            int oldServiceUniversitySpacing = ServiceUniversitySpacing;
+            int oldServiceFireStationSpacing = ServiceFireStationSpacing;
+            int oldServicePoliceStationSpacing = ServicePoliceStationSpacing;
+            int oldServiceParkSpacing = ServiceParkSpacing;
+            int oldServiceRadioTowerSpacing = ServiceRadioTowerSpacing;
 
             Primary = CityPlanLimits.ClampPrimary(Primary);
             Secondary = CityPlanLimits.ClampSecondary(Secondary);
@@ -121,7 +166,16 @@ namespace CS2MCP
                 CityPlanLimits.MinObstacleClearance, CityPlanLimits.MaxObstacleClearance, 8f);
             RiverBankClearance = Clamp(RiverBankClearance,
                 CityPlanLimits.MinRiverBankClearance, CityPlanLimits.MaxRiverBankClearance, 8f);
-            ServiceSpacing = CityPlanLimits.ClampServiceSpacing(ServiceSpacing);
+            ServiceClinicSpacing = CityPlanLimits.ClampServiceSpacing(ServiceClinicSpacing);
+            ServiceHospitalSpacing = CityPlanLimits.ClampServiceSpacing(ServiceHospitalSpacing);
+            ServiceCrematoriumSpacing = CityPlanLimits.ClampServiceSpacing(ServiceCrematoriumSpacing);
+            ServiceElementarySchoolSpacing = CityPlanLimits.ClampServiceSpacing(ServiceElementarySchoolSpacing);
+            ServiceHighSchoolSpacing = CityPlanLimits.ClampServiceSpacing(ServiceHighSchoolSpacing);
+            ServiceUniversitySpacing = CityPlanLimits.ClampServiceSpacing(ServiceUniversitySpacing);
+            ServiceFireStationSpacing = CityPlanLimits.ClampServiceSpacing(ServiceFireStationSpacing);
+            ServicePoliceStationSpacing = CityPlanLimits.ClampServiceSpacing(ServicePoliceStationSpacing);
+            ServiceParkSpacing = CityPlanLimits.ClampServiceSpacing(ServiceParkSpacing);
+            ServiceRadioTowerSpacing = CityPlanLimits.ClampServiceSpacing(ServiceRadioTowerSpacing);
 
             return Primary != oldPrimary || Secondary != oldSecondary || Local != oldLocal
                 || MaxTerrainSlope != oldSlope || WaterDepth != oldWaterDepth
@@ -129,7 +183,16 @@ namespace CS2MCP
                 || SampleStep != oldSampleStep || BuildingClearance != oldBuildingClearance
                 || JunctionClearance != oldJunctionClearance || EdgeMargin != oldEdgeMargin
                 || ObstacleClearance != oldObstacleClearance || RiverBankClearance != oldRiverBankClearance
-                || ServiceSpacing != oldServiceSpacing;
+                || ServiceClinicSpacing != oldServiceClinicSpacing
+                || ServiceHospitalSpacing != oldServiceHospitalSpacing
+                || ServiceCrematoriumSpacing != oldServiceCrematoriumSpacing
+                || ServiceElementarySchoolSpacing != oldServiceElementarySchoolSpacing
+                || ServiceHighSchoolSpacing != oldServiceHighSchoolSpacing
+                || ServiceUniversitySpacing != oldServiceUniversitySpacing
+                || ServiceFireStationSpacing != oldServiceFireStationSpacing
+                || ServicePoliceStationSpacing != oldServicePoliceStationSpacing
+                || ServiceParkSpacing != oldServiceParkSpacing
+                || ServiceRadioTowerSpacing != oldServiceRadioTowerSpacing;
         }
 
         public JObject ToJObject()
@@ -152,7 +215,16 @@ namespace CS2MCP
                 ["edgeMargin"] = Math.Round(EdgeMargin, 2),
                 ["obstacleClearance"] = Math.Round(ObstacleClearance, 2),
                 ["riverBankClearance"] = Math.Round(RiverBankClearance, 2),
-                ["serviceSpacing"] = ServiceSpacing,
+                ["serviceClinicSpacing"] = ServiceClinicSpacing,
+                ["serviceHospitalSpacing"] = ServiceHospitalSpacing,
+                ["serviceCrematoriumSpacing"] = ServiceCrematoriumSpacing,
+                ["serviceElementarySchoolSpacing"] = ServiceElementarySchoolSpacing,
+                ["serviceHighSchoolSpacing"] = ServiceHighSchoolSpacing,
+                ["serviceUniversitySpacing"] = ServiceUniversitySpacing,
+                ["serviceFireStationSpacing"] = ServiceFireStationSpacing,
+                ["servicePoliceStationSpacing"] = ServicePoliceStationSpacing,
+                ["serviceParkSpacing"] = ServiceParkSpacing,
+                ["serviceRadioTowerSpacing"] = ServiceRadioTowerSpacing,
             };
         }
 
@@ -177,7 +249,16 @@ namespace CS2MCP
             EdgeMargin = ReadFloat(source, "edgeMargin", EdgeMargin);
             ObstacleClearance = ReadFloat(source, "obstacleClearance", ObstacleClearance);
             RiverBankClearance = ReadFloat(source, "riverBankClearance", RiverBankClearance);
-            ServiceSpacing = ReadInt(source, "serviceSpacing", ServiceSpacing);
+            ServiceClinicSpacing = ReadInt(source, "serviceClinicSpacing", ServiceClinicSpacing);
+            ServiceHospitalSpacing = ReadInt(source, "serviceHospitalSpacing", ServiceHospitalSpacing);
+            ServiceCrematoriumSpacing = ReadInt(source, "serviceCrematoriumSpacing", ServiceCrematoriumSpacing);
+            ServiceElementarySchoolSpacing = ReadInt(source, "serviceElementarySchoolSpacing", ServiceElementarySchoolSpacing);
+            ServiceHighSchoolSpacing = ReadInt(source, "serviceHighSchoolSpacing", ServiceHighSchoolSpacing);
+            ServiceUniversitySpacing = ReadInt(source, "serviceUniversitySpacing", ServiceUniversitySpacing);
+            ServiceFireStationSpacing = ReadInt(source, "serviceFireStationSpacing", ServiceFireStationSpacing);
+            ServicePoliceStationSpacing = ReadInt(source, "servicePoliceStationSpacing", ServicePoliceStationSpacing);
+            ServiceParkSpacing = ReadInt(source, "serviceParkSpacing", ServiceParkSpacing);
+            ServiceRadioTowerSpacing = ReadInt(source, "serviceRadioTowerSpacing", ServiceRadioTowerSpacing);
             if (sanitize)
             {
                 Sanitize();
@@ -326,6 +407,120 @@ namespace CS2MCP
                     if (version < 11 && Math.Abs(config.CrossingSpacing - 600f) < 0.01f)
                     {
                         config.CrossingSpacing = 400f;
+                    }
+                    if (version < 14)
+                    {
+                        if (config.ServiceClinicSpacing == 8000)
+                        {
+                            config.ServiceClinicSpacing = CityMakerServiceTypes.DefaultClinicSpacing;
+                        }
+                        if (config.ServiceHospitalSpacing == 16000)
+                        {
+                            config.ServiceHospitalSpacing = CityMakerServiceTypes.DefaultHospitalSpacing;
+                        }
+                        if (config.ServiceCrematoriumSpacing == 16000)
+                        {
+                            config.ServiceCrematoriumSpacing = CityMakerServiceTypes.DefaultCrematoriumSpacing;
+                        }
+                        if (config.ServiceElementarySchoolSpacing == 10000)
+                        {
+                            config.ServiceElementarySchoolSpacing = CityMakerServiceTypes.DefaultElementarySchoolSpacing;
+                        }
+                        if (config.ServiceHighSchoolSpacing == 14000)
+                        {
+                            config.ServiceHighSchoolSpacing = CityMakerServiceTypes.DefaultHighSchoolSpacing;
+                        }
+                        if (config.ServiceUniversitySpacing == 24000)
+                        {
+                            config.ServiceUniversitySpacing = CityMakerServiceTypes.DefaultUniversitySpacing;
+                        }
+                        if (config.ServiceFireStationSpacing == 12000)
+                        {
+                            config.ServiceFireStationSpacing = CityMakerServiceTypes.DefaultFireStationSpacing;
+                        }
+                        if (config.ServicePoliceStationSpacing == 12000)
+                        {
+                            config.ServicePoliceStationSpacing = CityMakerServiceTypes.DefaultPoliceStationSpacing;
+                        }
+                        if (config.ServiceParkSpacing == 8000)
+                        {
+                            config.ServiceParkSpacing = CityMakerServiceTypes.DefaultParkSpacing;
+                        }
+                        if (config.ServiceRadioTowerSpacing == 16000)
+                        {
+                            config.ServiceRadioTowerSpacing = CityMakerServiceTypes.DefaultRadioTowerSpacing;
+                        }
+                    }
+                    if (version < 15)
+                    {
+                        if (config.ServiceCrematoriumSpacing == 5000)
+                        {
+                            config.ServiceCrematoriumSpacing = CityMakerServiceTypes.DefaultCrematoriumSpacing;
+                        }
+                        if (config.ServiceRadioTowerSpacing == 5000)
+                        {
+                            config.ServiceRadioTowerSpacing = CityMakerServiceTypes.DefaultRadioTowerSpacing;
+                        }
+                    }
+                    if (version < 16)
+                    {
+                        if (config.ServiceRadioTowerSpacing == 3500)
+                        {
+                            config.ServiceRadioTowerSpacing = CityMakerServiceTypes.DefaultRadioTowerSpacing;
+                        }
+                    }
+                    if (version < 17)
+                    {
+                        if (config.ServiceFireStationSpacing == 4000)
+                        {
+                            config.ServiceFireStationSpacing = CityMakerServiceTypes.DefaultFireStationSpacing;
+                        }
+                        if (config.ServicePoliceStationSpacing == 4000)
+                        {
+                            config.ServicePoliceStationSpacing = CityMakerServiceTypes.DefaultPoliceStationSpacing;
+                        }
+                        if (config.ServiceRadioTowerSpacing == 2500)
+                        {
+                            config.ServiceRadioTowerSpacing = CityMakerServiceTypes.DefaultRadioTowerSpacing;
+                        }
+                    }
+                    if (version < 18)
+                    {
+                        if (config.ServiceClinicSpacing == 3000)
+                        {
+                            config.ServiceClinicSpacing = CityMakerServiceTypes.DefaultClinicSpacing;
+                        }
+                        if (config.ServiceCrematoriumSpacing == 3500)
+                        {
+                            config.ServiceCrematoriumSpacing = CityMakerServiceTypes.DefaultCrematoriumSpacing;
+                        }
+                        if (config.ServiceElementarySchoolSpacing == 3500)
+                        {
+                            config.ServiceElementarySchoolSpacing = CityMakerServiceTypes.DefaultElementarySchoolSpacing;
+                        }
+                        if (config.ServiceFireStationSpacing == 3500)
+                        {
+                            config.ServiceFireStationSpacing = CityMakerServiceTypes.DefaultFireStationSpacing;
+                        }
+                        if (config.ServicePoliceStationSpacing == 3500)
+                        {
+                            config.ServicePoliceStationSpacing = CityMakerServiceTypes.DefaultPoliceStationSpacing;
+                        }
+                        if (config.ServiceParkSpacing == 2500)
+                        {
+                            config.ServiceParkSpacing = CityMakerServiceTypes.DefaultParkSpacing;
+                        }
+                        if (config.ServiceRadioTowerSpacing == 3500)
+                        {
+                            config.ServiceRadioTowerSpacing = CityMakerServiceTypes.DefaultRadioTowerSpacing;
+                        }
+                    }
+                    if (version < 19)
+                    {
+                        if (config.ServiceParkSpacing == 2000)
+                        {
+                            config.ServiceParkSpacing = CityMakerServiceTypes.DefaultParkSpacing;
+                        }
                     }
                 }
                 bool sanitized = config.Sanitize();

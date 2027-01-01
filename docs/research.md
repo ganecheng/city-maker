@@ -23,28 +23,40 @@
 - **固定清单**：`CityMakerServiceTypes.All` 只包含 10 个 prefab——`MedicalClinic01`
   （诊所）、`Hospital01`（医院）、`Crematorium01`（火葬场）、`ElementarySchool01`
   （小学）、`HighSchool01`（中学）、`University01`（大学）、`FireStation01`（消防站）、
-  `PoliceStation01`（警察局）、`CityPark01`（公园）、`RadioMast01`（无线电塔）；
+  `PoliceStation01`（警察局）、`CityPark01`（公园）、`TelecomTower01`（广播电视塔）；
   清单外建筑不会自动生成。
 - **间隔与选点**：`CityMakerServices.cs`（`CityMakerBuildSystem` 分部）扫描当前城市的
-  地面非高架/非隧道道路（`RoadData`，排除 Highway 与隧道），按水平/垂直/其他分组；
-  同一直线按 `serviceSpacing`（默认 1000 m，范围 200..5000）从首个可用路段起每隔该
-  距离选一个路段中点作为槽位，最后按 z/x 排序。槽位沿路两侧弯道法线放置，默认贴路
-  且面向道路。
-- **预检与循环**：每槽位先解析当前类型 prefab 的 `BuildingData.m_LotSize`（8 m 格），
+  地面非高架/非隧道道路（`RoadData`，排除 Highway 与隧道），收集所有路段中点作为候选。
+  每种建筑有独立间隔（`CityMakerServiceTypes.ServiceType.ConfigKey/DefaultSpacing`，
+  默认 2500–10000 m，配置范围 200..50000 m）：按该类型的锚点与间隔划分二维网格，
+  每个网格最多保留 8 个互相分散的候选路段（总数按 600 预算自适应收缩），避免只在
+  单条直线/平行道路上重复；运行时再用已放置建筑的实际中心校验二维最小距离——同类型
+  ≥配置间隔（容差 0.5 m）、不同类型 ≥400 m。槽位最后按建筑占地半径降序（同尺寸再按
+  锚点距离/z/x）排序，保证医院/中学/大学等大型建筑先拿到外围可容纳槽位。槽位沿路
+  两侧弯道法线放置，默认贴路且面向道路。
+- **预检与放置**：每槽位先解析该类型 prefab 的 `BuildingData.m_LotSize`（8 m 格），
   用 64 m 网格空间索引检查路面/既有建筑占位，并用 `WaterUtils.SampleDepth` 检查
   足迹 9 点是否入水；道路碰撞按“中心线采样点距矩形 ≥ 半宽”判定，允许建筑与路缘
-  恰好贴边。类型按 10 项顺序循环，每次放置成功后轮转；当前类型找不到位置时保留类型
-  继续扫后续槽位（单类型连续空槽上限 80，超限记失败并轮转），因此 200 m 密路网
-  放不下的医院/中学/大学会跳到外围道路外侧等可容纳槽位。实际放置走
+  恰好贴边。200 m 密路网放不下的医院/中学/大学会在外围道路外侧等可容纳槽位落地；
+  某槽位放不下只跳过该槽位，不影响该类型的其他间隔槽位。实际放置走
   `BridgeToolSystem.TryQueuePlacement` 的现有对象工具校验，失败时尝试另一侧。
 - **状态与持久化**：`StatusJson()`/`PanelStateJson()` 新增 `services` 对象
   （state/stage/message/processed/total/built/failed/generated/failures）；账本新增
   `services`（prefab/label/x/z/rotation 记录）与 `servicesGenerated` 标志，同城
   生成过后拒绝再次生成；`POST /citymaker/services/start`（mutating）与 UI 触发
   `startServices` 入口，`/citymaker/stop` 也可停止公共服务任务。
-- **实机验证**：新 Plains 测试城（区域 2.4 km、266 段道路、`serviceSpacing=400`）
-  122 个槽位生成 39 座建筑，10 种类型各 3–4 座（仅清单内类型；3 次游戏校验拒绝后
-  在后续槽位成功），账本保存 39 条 services 记录且 `servicesGenerated=true`。
+- **实机验证**：全图 Plains 默认参数（4050 段道路、`service*Spacing` 默认 1000–10000 m）
+  v19 最终为 2103 个候选槽位生成 195 座建筑，10 种清单类型全部出现（7 次游戏校验
+  拒绝后跳过）：诊所 21（最近中心距 2003.6 m）、医院 3（6180.3）、火葬场 23
+  （2003.7）、小学 22（2000.0）、中学 4（6142.8）、大学 1、消防站 25（2000.0）、
+  警察局 24（2002.3）、公园 51（1000.0）、广播电视塔 21（2000.0）——验证了实际落点
+  满足配置的二维间距。旧实现只按单线间距、平行道路相距 200 m 会让同类成排靠近，
+  已修复；首版默认值 8000–24000 m 整图仅 13 座过于稀疏（v14 下调到当前大部分值），
+  v15 把火葬场/无线电塔 5000→3500 m（实测 5→8、4→6），v16 再把无线电塔
+  3500→2500 m（实测 6→15），v17 把消防站/警察局 4000→3500 m 并把无线电塔
+  （`RadioMast01`）替换为广播电视塔（`TelecomTower01`，默认 3500 m），v18 把
+  诊所/火葬场/小学/消防站/警察局/公园/广播电视塔默认统一降到 2000 m，v19 再把
+  公园默认降到 1000 m（实测 18→51 座）。
 
 ## 规划与建设流程
 
@@ -74,8 +86,13 @@
 - 参数：`primary/secondary/local`、`maxTerrainSlope`、`junctionClearance`、
   `edgeMargin`、`obstacleClearance`、`riverBankClearance`、`crossingSpacing`、
   `maxWaterWidth`、`waterDepth`、`sampleStep`、`buildingClearance`、
-  `avoidBuildings`、`allowSteepCorridor`、`serviceSpacing`；默认值见 README，配置
-  版本 v12（旧默认 `crossingSpacing=600` 自动迁移为 400，新增 `serviceSpacing=1000`）。
+  `avoidBuildings`、`allowSteepCorridor`、10 项 `service*Spacing`；默认值见 README，
+  配置版本 v18（旧 `serviceSpacing` 拆为 10 项独立间隔，v14 把旧默认 8000–24000 m
+  迁移为当前默认值，v15 把火葬场/无线电塔默认 5000→3500 m，v16 把无线电塔
+  3500→2500 m，v17 把消防站/警察局 4000→3500 m 并把无线电塔替换为广播电视塔
+  `TelecomTower01` 默认 3500 m，v18 把诊所/火葬场/小学/消防站/警察局/公园/广播
+  电视塔默认统一降到 2000 m，v19 把公园默认降到 1000 m，已自定义值保留；
+  `crossingSpacing` 默认保持 400）。
 - 范围由 `CityPlanLimits` 单一常量表统一 Config/Options/查询（间距
   `200..3000 / 200..2000 / 200..1000 m`、坡度 `2%..50%`、路口 `20..120`、净距
   `0..50`、边缘 `0..1000`、`waterDepth 0.05..5`、`maxWaterWidth 20..2000` 等）；
@@ -137,7 +154,7 @@
 ## 验证与已知限制
 
 - 已覆盖：13 张内置地图全量构建历史验证 0 失败；Plains 默认规划 `3102` 件 /
-  `78` 个隧道方案；`12 + 86` 项离线回归检查（网格/全参数范围、公共服务清单与间隔、
+  `78` 个隧道方案；`12 + 125` 项离线回归检查（网格/全参数范围、公共服务清单与独立间隔、
   NaN 拒绝、超时判定、请求过期/取消、异步完成、POCO JSON 名保持、原子写/失败清理、
   唯一 `.corrupt`、`.bak` 恢复、dirty 标记与自动恢复判定）；`27` 项 HTTP 集成检查
   （`tests/citymaker-http-regressions.ps1`，需游戏运行：single-flight、快照复用、
