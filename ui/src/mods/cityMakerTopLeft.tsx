@@ -133,6 +133,7 @@ export const CityMakerTopLeft = () => {
     state.state === "stopping";
   const percent = state.total > 0 ? Math.min(100, Math.round((state.processed / state.total) * 100)) : 0;
   const label = STAGE_LABELS[state.stage] ?? STAGE_LABELS[state.state] ?? state.state;
+  const built = state.ledger > 0;
 
   return (
     <div className={styles.root}>
@@ -179,7 +180,7 @@ export const CityMakerTopLeft = () => {
                   right={String(state.demolished)}
                 />
               )}
-              {state.message && (
+              {state.message && state.message !== label && (
                 <Tooltip tooltip={state.message} direction="down">
                   <div className={styles.messageLine}>{state.message}</div>
                 </Tooltip>
@@ -215,42 +216,24 @@ export const CityMakerTopLeft = () => {
               </Tooltip>
             )}
 
-            {state.ledgerDirty && !state.ledgerCorrupt && (
-              <div className={styles.singleAction}>
+            {!built && (
+              <div className={styles.actions}>
                 <Button
-                  className={styles.clearButton}
-                  variant="flat"
-                  onSelect={() => trigger("CityMaker", "clearLedgerDirty", "")}
-                  tooltipLabel="确认已检查账本，并删除遗留的未完成保存标记"
+                  className={styles.actionButton}
+                  variant="primary"
+                  disabled={busy || state.ledgerCorrupt || state.ledgerDirty || Boolean(state.ledgerSaveError)}
+                  onSelect={() => trigger("CityMaker", "start", "")}
+                  tooltipLabel="开始全图规划并生成道路"
                 >
-                  清除未完成标记
+                  开始生成
                 </Button>
               </div>
             )}
-
-            <div className={styles.actions}>
-              <Button
-                className={styles.actionButton}
-                variant="primary"
-                disabled={busy || state.ledger > 0 || state.ledgerCorrupt || state.ledgerDirty || Boolean(state.ledgerSaveError)}
-                onSelect={() => trigger("CityMaker", "start", "")}
-                tooltipLabel="开始全图规划并生成道路"
-              >
-                开始生成
-              </Button>
-              <Button
-                className={styles.actionButton}
-                variant="flat"
-                disabled={!busy}
-                onSelect={() => trigger("CityMaker", "stop", "")}
-                tooltipLabel="停止当前生成任务"
-              >
-                停止
-              </Button>
-            </div>
-            <div className={styles.singleLine + " " + styles.hint}>
-              参数在 选项 → city-maker 中调整；生成后需重开新地图才能再次生成。
-            </div>
+            {!built && (
+              <div className={styles.singleLine + " " + styles.hint}>
+                参数在 选项 → city-maker 中调整。
+              </div>
+            )}
 
             {state.failures.length > 0 && (
               <PanelFoldout header={`失败摘要（${state.failed}）`} initialExpanded={state.failed > 0}>

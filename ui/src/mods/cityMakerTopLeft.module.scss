@@ -1,8 +1,6 @@
 // Bootstrap-inspired local design tokens (scoped to the CM panel, no global framework).
-$space-1: 4rem;
 $space-2: 8rem;
 $space-3: 12rem;
-$space-4: 16rem;
 
 $radius-sm: 4rem;
 $radius: 6rem;
@@ -10,7 +8,6 @@ $radius-lg: 10rem;
 
 $border-subtle: rgba(255, 255, 255, 0.14);
 $surface-card: rgba(255, 255, 255, 0.055);
-$surface-control: rgba(255, 255, 255, 0.08);
 
 $danger-bg: rgba(220, 53, 69, 0.16);
 $danger-border: rgba(220, 53, 69, 0.48);
@@ -123,11 +120,6 @@ $warning-text: #ffe69c;
   margin-top: $space-3;
 }
 
-.singleAction {
-  display: flex;
-  margin-top: $space-2;
-}
-
 .actionButton {
   flex: 1;
 }
@@ -137,24 +129,6 @@ $warning-text: #ffe69c;
   border-radius: $radius;
   font-size: var(--fontSizeS);
   font-weight: 600;
-}
-
-.panelScroll .clearButton {
-  flex: 1;
-  min-height: 32rem;
-  padding: 4rem 8rem;
-  border-width: 1rem;
-  border-style: solid;
-  border-color: $warning-border;
-  border-radius: $radius;
-  background-color: $warning-bg;
-  color: $warning-text;
-  font-size: var(--fontSizeS);
-  font-weight: 600;
-}
-
-.panelScroll .clearButton:hover {
-  background-color: rgba(255, 193, 7, 0.2);
 }
 
 .hint {

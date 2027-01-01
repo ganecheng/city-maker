@@ -526,8 +526,8 @@ namespace CS2MCP
             m_BatchStopRequested = false;
             m_State = stopped ? "cancelled" : (built == 0 && failed > 0 ? "failed" : "done");
             m_Message = stopped
-                ? $"已停止（批量已应用）：成功 {built} 段，失败 {failed} 段"
-                : $"完成：成功 {built} 段，失败 {failed} 段";
+                ? "已停止"
+                : (built == 0 && failed > 0 ? "未建成任何路段" : "已完成");
             Mod.Log.Info($"city-maker batch finished: built={built} failed={failed} ledger={m_Ledger.Count}");
             NotifyStatusChanged();
             RestoreSimulation();

@@ -1204,11 +1204,11 @@ namespace CS2MCP
             m_State = job.State;
             if (job.State == "done")
             {
-                m_Message = $"完成：成功 {built} 段，失败 {failed} 段";
+                m_Message = "已完成";
             }
             else if (job.State == "cancelled")
             {
-                m_Message = $"已停止：已建 {built} 段，未建 {cancelled} 段，失败 {failed} 段";
+                m_Message = "已停止";
             }
             else
             {

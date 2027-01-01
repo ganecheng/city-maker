@@ -6,7 +6,7 @@ namespace CS2MCP
 {
     /// <summary>
     /// city-maker in-game UI bindings: panelState is a lightweight JSON snapshot
-    /// of the build controller; start/stop triggers drive CityMakerBuildSystem.
+    /// of the build controller; the start trigger drives CityMakerBuildSystem.
     /// The snapshot is pushed immediately on state transitions and throttled
     /// while a job is active; it excludes the heavy plan object used by the API.
     /// </summary>
@@ -33,25 +33,11 @@ namespace CS2MCP
             m_PanelState = new ValueBinding<string>(Group, "panelState", initial, ValueWriters.Create<string>());
             AddBinding(m_PanelState);
             AddBinding(new TriggerBinding<string>(Group, "start", OnStart, ValueReaders.Create<string>()));
-            AddBinding(new TriggerBinding<string>(Group, "stop", OnStop, ValueReaders.Create<string>()));
-            AddBinding(new TriggerBinding<string>(Group, "clearLedgerDirty", OnClearLedgerDirty, ValueReaders.Create<string>()));
         }
 
         private void OnStart(string query)
         {
             m_Builder.Start(query ?? "", out string _);
-            PushState();
-        }
-
-        private void OnStop(string _)
-        {
-            m_Builder.Stop(out string __);
-            PushState();
-        }
-
-        private void OnClearLedgerDirty(string _)
-        {
-            m_Builder.ClearLedgerDirtyFlag(out string __);
             PushState();
         }
 

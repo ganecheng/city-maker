@@ -55,10 +55,10 @@
 
 ## 当前面板结构
 
-- `ui/src/mods/cityMakerTopLeft.tsx`：`Button variant="floating"` 入口 + `Panel`；
-  内容为状态卡片（阶段/进度、成功/失败、已建路段、已拆道路、单行消息）、异常 alert
-  （`ledgerCorrupt` / `ledgerDirty` / `ledgerSaveError` / `configIssue`）、
-  “清除未完成标记”按钮（`ledgerDirty` 且未损坏时）、开始/停止与失败摘要（前 3 条）；
-  账本异常时禁用开始按钮。
+- `ui/src/mods/cityMakerTopLeft.tsx`：`Button variant="floating"` 入口（始终显示）+
+  `Panel`；内容为状态卡片（阶段/进度、成功/失败、已建路段、已拆道路、单行消息；消息
+  与阶段名重复时不显示）、异常 alert（`ledgerCorrupt` / `ledgerDirty` / `ledgerSaveError`
+  / `configIssue`）、未生成时的单一“开始生成”按钮与失败摘要（前 3 条）；`ledger > 0`
+  后隐藏“开始生成”按钮，再次打开 CM 只查看结果；账本异常时禁用开始按钮。
 - `CS2MCP.Bridge/CityMakerUISystem.cs`：`PanelStateJson()` 精简快照（不含 `plan`），
   空闲时按状态版本推送、运行中约 10 Hz 节流；完整 `StatusJson()` 仅供 HTTP 接口。
