@@ -28,6 +28,7 @@ Add-Type -Path @(
     (Join-Path $taskRepo 'CS2MCP.Bridge/AtomicFile.cs'),
     (Join-Path $taskRepo 'CS2MCP.Bridge/LedgerDirtyMarker.cs'),
     (Join-Path $taskRepo 'CS2MCP.Bridge/BridgeRequest.cs'),
+    (Join-Path $taskRepo 'CS2MCP.Bridge/CityPlanResult.cs'),
     (Join-Path $PSScriptRoot 'GridPlanValidationTests.cs'),
     (Join-Path $PSScriptRoot 'P0RegressionTests.cs')
 ) -ReferencedAssemblies @(

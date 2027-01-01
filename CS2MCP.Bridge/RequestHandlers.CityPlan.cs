@@ -156,6 +156,7 @@ namespace CS2MCP
             public int RoadCount;
             public int BuildingCount;
             public float CapturedAt;
+            public long EstimatedBytes;
         }
 
         private sealed class CityPlanJob
@@ -168,6 +169,7 @@ namespace CS2MCP
 
         private const int MaxPlanJobs = 1;
         private const float SnapshotReuseSeconds = 10f;
+        private const long MaxPlanSnapshotBytes = 512L * 1024 * 1024;
 
         private readonly object m_PlanGate = new object();
         private readonly Dictionary<string, CityPlanJob> m_PlanJobs =
@@ -185,13 +187,9 @@ namespace CS2MCP
         private const int MaxGridEdges = CityPlanLimits.MaxGridEdges;
         private const int MaxPlanPieces = CityPlanLimits.MaxPlanPieces;
 
-        private static int ClampQuerySpacing(int value, int min)
-        {
-            return CityPlanLimits.ClampSpacing(value, min);
-        }
 
         private static void AddTunnelSegmentPieces(
-            List<object> pieceResults,
+            List<CityPlanPiece> pieceResults,
             string group,
             string prefabName,
             TunnelPlanSegment seg,
@@ -305,18 +303,18 @@ namespace CS2MCP
                     e1 = y1Abs - heightData.SampleHeight(new float3(x1, 0f, z1));
                     e2 = y2Abs - heightData.SampleHeight(new float3(x2, 0f, z2));
                 }
-                pieceResults.Add(new
+                pieceResults.Add(new CityPlanPiece
                 {
-                    group,
-                    role = seg.Role,
-                    prefab = prefabName,
-                    x1 = Round3(x1),
-                    z1 = Round3(z1),
-                    x2 = Round3(x2),
-                    z2 = Round3(z2),
-                    e1 = Round3(e1),
-                    e2 = Round3(e2),
-                    length = Round3(c2 - c1),
+                    Group = group,
+                    Role = seg.Role,
+                    Prefab = prefabName,
+                    X1 = Round3(x1),
+                    Z1 = Round3(z1),
+                    X2 = Round3(x2),
+                    Z2 = Round3(z2),
+                    E1 = Round3(e1),
+                    E2 = Round3(e2),
+                    Length = Round3(c2 - c1),
                 });
             }
         }
@@ -458,14 +456,14 @@ namespace CS2MCP
 
             CityMakerConfig config = CityMakerConfig.Load();
             int primary = request.TryGetInt("primary", out int rawPrimary)
-                ? ClampQuerySpacing(rawPrimary, MinPrimarySpacing)
-                : ClampQuerySpacing(config.Primary, MinPrimarySpacing);
+                ? CityPlanLimits.ClampPrimary(rawPrimary)
+                : CityPlanLimits.ClampPrimary(config.Primary);
             int secondary = request.TryGetInt("secondary", out int rawSecondary)
-                ? ClampQuerySpacing(rawSecondary, MinSecondarySpacing)
-                : ClampQuerySpacing(config.Secondary, MinSecondarySpacing);
+                ? CityPlanLimits.ClampSecondary(rawSecondary)
+                : CityPlanLimits.ClampSecondary(config.Secondary);
             int local = request.TryGetInt("local", out int rawLocal)
-                ? ClampQuerySpacing(rawLocal, MinLocalSpacing)
-                : ClampQuerySpacing(config.Local, MinLocalSpacing);
+                ? CityPlanLimits.ClampLocal(rawLocal)
+                : CityPlanLimits.ClampLocal(config.Local);
             if (primary == 0 && secondary == 0 && local == 0)
             {
                 return BridgeResponse.Error(400, "at least one of primary/secondary/local spacing must be > 0");
@@ -480,8 +478,8 @@ namespace CS2MCP
                 return BridgeResponse.Error(400, "region is empty: require minX < maxX and minZ < maxZ");
             }
             float maxTerrainSlope = request.TryGetFloat("maxTerrainSlope", out float rawSlope) ? math.clamp(rawSlope, 0.02f, 0.5f) : config.MaxTerrainSlope;
-            float waterDepth = request.TryGetFloat("waterDepth", out float rawWaterDepth) ? math.max(0.05f, rawWaterDepth) : config.WaterDepth;
-            float maxWaterWidth = request.TryGetFloat("maxWaterWidth", out float rawMaxWaterWidth) ? math.max(20f, rawMaxWaterWidth) : config.MaxWaterWidth;
+            float waterDepth = request.TryGetFloat("waterDepth", out float rawWaterDepth) ? math.clamp(rawWaterDepth, 0.05f, 50f) : config.WaterDepth;
+            float maxWaterWidth = request.TryGetFloat("maxWaterWidth", out float rawMaxWaterWidth) ? math.clamp(rawMaxWaterWidth, 20f, 2000f) : config.MaxWaterWidth;
             float crossingSpacing = request.TryGetFloat("crossingSpacing", out float rawSpacing) ? math.clamp(rawSpacing, 100f, 5000f) : config.CrossingSpacing;
             float sampleStep = request.TryGetFloat("sampleStep", out float rawSampleStep) ? math.clamp(rawSampleStep, 5f, 100f) : config.SampleStep;
             int limit = request.TryGetInt("limit", out int rawLimit) ? math.clamp(rawLimit, 1, 2000) : 100;
@@ -649,12 +647,14 @@ namespace CS2MCP
         private void RunCityPlanJob(CityPlanJob job)
         {
             bool acquired = false;
+            CityPlanComputation computation = null;
             BridgeResponse response;
             try
             {
                 m_PlanSemaphore.Wait(job.Cancellation.Token);
                 acquired = true;
-                response = CompleteCityPlan(job.Inputs, job.Cancellation.Token);
+                computation = CompleteCityPlan(job.Inputs, job.Cancellation.Token);
+                response = computation.Error ?? computation.JsonResponse;
             }
             catch (OperationCanceledException)
             {
@@ -685,8 +685,15 @@ namespace CS2MCP
                 job.Waiters.Clear();
             }
             Mod.Log.Info($"city-maker plan job finished waiters={waiters.Count} status={response?.Status}");
+            CityPlanResult typedResult = computation != null && computation.Error == null
+                ? computation.Result
+                : null;
             foreach (BridgeRequest waiter in waiters)
             {
+                if (waiter.IsInternalPlanRequest)
+                {
+                    waiter.InternalPlanResult = typedResult;
+                }
                 waiter.Complete(response);
             }
         }
@@ -696,7 +703,8 @@ namespace CS2MCP
             CityPlanBaseSnapshot cached = m_PlanSnapshot;
             if (cached != null && m_PlanSnapshotCity == city && CanReusePlanSnapshot(cached))
             {
-                Mod.Log.Info("city-maker plan snapshot reused (paused city snapshot)");
+                Mod.Log.Info(
+                    $"city-maker plan snapshot reused (paused city snapshot, {cached.EstimatedBytes / (1024f * 1024f):F1} MB)");
                 return cached;
             }
             // Release the previous cache before copying the new arrays so two full
@@ -704,9 +712,16 @@ namespace CS2MCP
             m_PlanSnapshot = null;
             m_PlanSnapshotCity = Entity.Null;
             CityPlanBaseSnapshot snapshot = CapturePlanSnapshot(city);
+            if (snapshot.EstimatedBytes > MaxPlanSnapshotBytes)
+            {
+                throw new InvalidOperationException(
+                    $"plan snapshot too large: {snapshot.EstimatedBytes / (1024f * 1024f):F1} MB " +
+                    $"exceeds limit {MaxPlanSnapshotBytes / (1024f * 1024f):F0} MB");
+            }
             m_PlanSnapshot = snapshot;
             m_PlanSnapshotCity = city;
-            Mod.Log.Info("city-maker plan snapshot captured");
+            Mod.Log.Info(
+                $"city-maker plan snapshot captured ({snapshot.EstimatedBytes / (1024f * 1024f):F1} MB)");
             return snapshot;
         }
 
@@ -738,10 +753,12 @@ namespace CS2MCP
             WaterSystem water = World.GetOrCreateSystemManaged<WaterSystem>();
             WaterSurfaceData<SurfaceWater> surface = water.GetSurfaceData(out JobHandle waterDeps);
             waterDeps.Complete();
+            TerrainSnapshot terrainSnapshot = TerrainSnapshot.Capture(terrain.GetHeightData());
+            WaterDepthSnapshot waterSnapshot = WaterDepthSnapshot.Capture(surface);
             return new CityPlanBaseSnapshot
             {
-                Terrain = TerrainSnapshot.Capture(terrain.GetHeightData()),
-                Water = WaterDepthSnapshot.Capture(surface),
+                Terrain = terrainSnapshot,
+                Water = waterSnapshot,
                 ObstacleEdges = CollectObstacleEdges(),
                 RawBuildings = CollectBuildingFootprints(0f),
                 ExistingRoads = CollectExistingOrdinaryRoads(),
@@ -749,6 +766,7 @@ namespace CS2MCP
                 RoadCount = PlacedRoadQuery.CalculateEntityCount(),
                 BuildingCount = PlacedBuildingQuery.CalculateEntityCount(),
                 CapturedAt = UnityEngine.Time.realtimeSinceStartup,
+                EstimatedBytes = terrainSnapshot.EstimatedBytes + waterSnapshot.EstimatedBytes,
             };
         }
 
@@ -779,6 +797,34 @@ namespace CS2MCP
         {
             m_PlanSnapshot = null;
             m_PlanSnapshotCity = Entity.Null;
+        }
+
+        internal void CancelAllCityPlanJobs()
+        {
+            var waiters = new List<BridgeRequest>();
+            lock (m_PlanGate)
+            {
+                foreach (CityPlanJob job in m_PlanJobs.Values)
+                {
+                    try
+                    {
+                        job.Cancellation.Cancel();
+                    }
+                    catch
+                    {
+                        // Job may already be finishing; cancellation is best effort.
+                    }
+                    waiters.AddRange(job.Waiters);
+                    job.Waiters.Clear();
+                }
+                m_PlanJobs.Clear();
+                m_PlanSnapshot = null;
+                m_PlanSnapshotCity = Entity.Null;
+            }
+            foreach (BridgeRequest waiter in waiters)
+            {
+                waiter.Complete(BridgeResponse.Error(503, "game is loading; plan cancelled"));
+            }
         }
 
         private Dictionary<string, TunnelPrefabInfo> CaptureTunnelPrefabs()
@@ -819,7 +865,7 @@ namespace CS2MCP
             }
         }
 
-        private BridgeResponse CompleteCityPlan(CityPlanInputs inputs, CancellationToken cancellationToken)
+        private CityPlanComputation CompleteCityPlan(CityPlanInputs inputs, CancellationToken cancellationToken)
         {
             ThrowIfPlanCancelled(cancellationToken);
             const float mapHalf = 7168f;
@@ -1710,11 +1756,11 @@ namespace CS2MCP
                 });
             }
 
-            List<object> pieceResults = null;
+            List<CityPlanPiece> pieceResults = null;
             int existingRoadJunctionCount = 0;
             if (includePieces)
             {
-                pieceResults = new List<object>();
+                pieceResults = new List<CityPlanPiece>();
                 int pieceEdgeIndex = 0;
                 foreach (CityGridEdge edge in edges)
                 {
@@ -1780,29 +1826,56 @@ namespace CS2MCP
                 }
                 if (CityPlanLimits.ExceedsPieceLimit(pieceResults.Count))
                 {
-                    return BridgeResponse.Error(400,
-                        $"plan too large: {pieceResults.Count} pieces exceeds the limit of {MaxPlanPieces}; " +
-                        "increase spacing or edgeMargin");
+                    return new CityPlanComputation
+                    {
+                        Error = BridgeResponse.Error(400,
+                            $"plan too large: {pieceResults.Count} pieces exceeds the limit of {MaxPlanPieces}; " +
+                            "increase spacing or edgeMargin"),
+                    };
                 }
             }
 
             ThrowIfPlanCancelled(cancellationToken);
-            var demolitionResults = new List<object>();
+            var demolitionResults = new List<CityPlanDemolition>();
             foreach (CityExistingRoad road in demolitionRoads)
             {
-                demolitionResults.Add(new
+                demolitionResults.Add(new CityPlanDemolition
                 {
-                    prefab = road.Prefab,
-                    index = road.Entity.Index,
-                    version = road.Entity.Version,
-                    x1 = Round3(road.Bezier.a.x),
-                    z1 = Round3(road.Bezier.a.z),
-                    x2 = Round3(road.Bezier.d.x),
-                    z2 = Round3(road.Bezier.d.z),
+                    Prefab = road.Prefab,
+                    Index = road.Entity.Index,
+                    Version = road.Entity.Version,
+                    X1 = Round3(road.Bezier.a.x),
+                    Z1 = Round3(road.Bezier.a.z),
+                    X2 = Round3(road.Bezier.d.x),
+                    Z2 = Round3(road.Bezier.d.z),
                 });
             }
 
-            return BridgeResponse.Json(new
+            var typedResult = new CityPlanResult
+            {
+                Pieces = pieceResults ?? new List<CityPlanPiece>(),
+                Demolitions = demolitionResults,
+                Surface = countSurface,
+                TunnelCorridor = countTunnelCorridor,
+                TunnelConflictBreak = countTunnelConflict,
+                BlockedObstacle = countBlockedObstacle,
+                BlockedObstacleNearby = countBlockedObstacleNearby,
+                BlockedBuilding = countBlockedBuilding,
+                BlockedExistingRoad = countBlockedExistingRoad,
+                BlockedWaterBank = countBlockedWaterBank,
+                BlockedRiver = countBlockedRiver,
+                BlockedShoreBigWater = countShoreBigWater,
+                BigWater = countBigWater,
+                Steep = countSteep,
+                TunnelPlanTotal = tunnelPlans.Count,
+                TunnelPlanFailures = tunnelFailures.Count,
+            };
+            foreach (KeyValuePair<string, int> pair in tunnelFailureBlockerCounts)
+            {
+                typedResult.TunnelFailuresByBlocker[pair.Key] = pair.Value;
+            }
+
+            BridgeResponse jsonResponse = BridgeResponse.Json(new
             {
                 ok = true,
                 region = new { minX, minZ, maxX, maxZ },
@@ -1855,6 +1928,11 @@ namespace CS2MCP
                 pieces = pieceResults,
                 note = "tunnel segments when segments=true; buildable items when pieces=true; building/executor and UI are next",
             });
+            return new CityPlanComputation
+            {
+                Result = typedResult,
+                JsonResponse = jsonResponse,
+            };
         }
 
         private static void EnqueueWater(
@@ -2747,25 +2825,25 @@ namespace CS2MCP
             return result;
         }
 
-        private static object MakeSurfacePiece(CityGridEdge edge, float from, float to, float length)
+        private static CityPlanPiece MakeSurfacePiece(CityGridEdge edge, float from, float to, float length)
         {
             float2 a = new float2(edge.X1, edge.Z1);
             float2 b = new float2(edge.X2, edge.Z2);
             float2 dir = (b - a) / length;
             float2 p1 = a + dir * from;
             float2 p2 = a + dir * to;
-            return new
+            return new CityPlanPiece
             {
-                group = "surface:" + edge.ClassName,
-                role = "surface",
-                prefab = edge.Prefab,
-                x1 = Round3(p1.x),
-                z1 = Round3(p1.y),
-                x2 = Round3(p2.x),
-                z2 = Round3(p2.y),
-                e1 = 0f,
-                e2 = 0f,
-                length = Round3(to - from),
+                Group = "surface:" + edge.ClassName,
+                Role = "surface",
+                Prefab = edge.Prefab,
+                X1 = Round3(p1.x),
+                Z1 = Round3(p1.y),
+                X2 = Round3(p2.x),
+                Z2 = Round3(p2.y),
+                E1 = 0f,
+                E2 = 0f,
+                Length = Round3(to - from),
             };
         }
     }

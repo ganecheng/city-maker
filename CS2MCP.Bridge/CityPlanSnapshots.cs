@@ -41,10 +41,12 @@ namespace CS2MCP
             m_HasBackdrop = hasBackdrop;
         }
 
+        public int EstimatedBytes => m_Heights.Length * 2 + m_Downscaled.Length * 2;
+
         public static TerrainSnapshot Capture(TerrainHeightData data)
         {
             ushort[] heights = data.heights.IsCreated ? data.heights.ToArray() : Array.Empty<ushort>();
-            ushort[] downscaled = data.downscaledHeights.IsCreated
+            ushort[] downscaled = data.hasBackdrop && data.downscaledHeights.IsCreated
                 ? data.downscaledHeights.ToArray()
                 : Array.Empty<ushort>();
             int3 downscaledResolution = data.resolution / new int3(Downscale, 1, Downscale);
@@ -144,6 +146,8 @@ namespace CS2MCP
             m_Scale = scale;
             m_Offset = offset;
         }
+
+        public int EstimatedBytes => m_Depths.Length * 4;
 
         public static WaterDepthSnapshot Capture(WaterSurfaceData<SurfaceWater> data)
         {

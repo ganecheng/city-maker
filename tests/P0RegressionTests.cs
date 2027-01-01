@@ -15,11 +15,15 @@ namespace CS2MCP
                 checks++;
             };
 
-            // P0 grid density limits.
-            check(CityPlanLimits.ClampSpacing(1, CityPlanLimits.MinLocalSpacing) == 200, "spacing below minimum clamps up");
-            check(CityPlanLimits.ClampSpacing(0, CityPlanLimits.MinLocalSpacing) == 0, "zero disables spacing");
-            check(CityPlanLimits.ClampSpacing(-5, CityPlanLimits.MinLocalSpacing) == 0, "negative spacing disables");
-            check(CityPlanLimits.ClampSpacing(99999, CityPlanLimits.MinPrimarySpacing) == 5000, "spacing clamps at max");
+            // P0 grid density limits + unified spacing ranges.
+            check(CityPlanLimits.ClampPrimary(1) == 200, "primary below minimum clamps up");
+            check(CityPlanLimits.ClampPrimary(0) == 0, "zero disables spacing");
+            check(CityPlanLimits.ClampPrimary(-5) == 0, "negative spacing disables");
+            check(CityPlanLimits.ClampPrimary(99999) == 3000, "primary clamps at max");
+            check(CityPlanLimits.ClampSecondary(99999) == 2000, "secondary clamps at max");
+            check(CityPlanLimits.ClampLocal(99999) == 1000, "local clamps at max");
+            check(CityPlanLimits.ClampSecondary(1) == 200, "secondary below minimum clamps up");
+            check(CityPlanLimits.ClampLocal(1) == 200, "local below minimum clamps up");
             check(CityPlanLimits.EdgeCount(65, 65) == 8192, "default grid edge count");
             check(!CityPlanLimits.ExceedsGrid(65, 65, out long defaultEdges) && defaultEdges == 8192, "default grid allowed");
             check(CityPlanLimits.ExceedsGrid(105, 105, out long denseEdges) && denseEdges == 21632, "dense grid rejected");
@@ -42,6 +46,17 @@ namespace CS2MCP
             pending.Complete(BridgeResponse.Error(400, "expired"));
             check(pending.IsCompleted && pending.Result != null && pending.Result.Status == 400, "complete records response");
             check(pending.WaitForResponse(100) != null, "completed response returned immediately");
+
+            // Query floats reject NaN/Infinity instead of propagating them.
+            var finite = new BridgeRequest();
+            finite.Query["v"] = "NaN";
+            check(!finite.TryGetFloat("v", out _), "NaN query rejected");
+            finite.Query["v"] = "Infinity";
+            check(!finite.TryGetFloat("v", out _), "Infinity query rejected");
+            finite.Query["v"] = "-Infinity";
+            check(!finite.TryGetFloat("v", out _), "-Infinity query rejected");
+            finite.Query["v"] = "1.25";
+            check(finite.TryGetFloat("v", out float finiteValue) && Math.Abs(finiteValue - 1.25f) < 1e-6f, "finite float accepted");
 
             // Async completion + cancel callbacks (simulates waiter/timeout teardown).
             int cancelCallbacks = 0;
@@ -111,6 +126,32 @@ namespace CS2MCP
                 LedgerDirtyMarker.Mark(ledger, new string('x', 200));
                 string longDirty = LedgerDirtyMarker.TryRead(ledger);
                 check(longDirty.Length <= 161 && longDirty.EndsWith("…"), "dirty reason truncated");
+
+                // Dirty auto-recovery only when the ledger was updated at/after the marker.
+                DateTime markerTime = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+                string marker = markerTime.ToString("o") + " build started";
+                check(LedgerDirtyMarker.ShouldAutoRecover(marker, markerTime), "equal timestamp auto-recovers");
+                check(LedgerDirtyMarker.ShouldAutoRecover(marker, markerTime.AddSeconds(1)), "newer ledger auto-recovers");
+                check(!LedgerDirtyMarker.ShouldAutoRecover(marker, markerTime.AddSeconds(-1)), "older ledger stays dirty");
+                check(!LedgerDirtyMarker.ShouldAutoRecover("no timestamp", markerTime), "malformed marker stays dirty");
+
+                // Typed plan POCO keeps the existing HTTP JSON field names.
+                var piece = new CityPlanPiece
+                {
+                    Group = "surface:primary",
+                    Role = "surface",
+                    Prefab = "XL Road Divided",
+                    X1 = 1f, Z1 = 2f, X2 = 3f, Z2 = 4f, E1 = 0f, E2 = 0f, Length = 5f,
+                };
+                string pieceJson = Newtonsoft.Json.JsonConvert.SerializeObject(piece);
+                check(pieceJson.Contains("\"group\":\"surface:primary\"") && pieceJson.Contains("\"prefab\":\"XL Road Divided\""),
+                    "piece JSON names preserved");
+                var demolition = new CityPlanDemolition
+                {
+                    Prefab = "Large Road", Index = 7, Version = 3, X1 = 1f, Z1 = 2f, X2 = 3f, Z2 = 4f,
+                };
+                string demoJson = Newtonsoft.Json.JsonConvert.SerializeObject(demolition);
+                check(demoJson.Contains("\"index\":7") && demoJson.Contains("\"version\":3"), "demolition JSON names preserved");
             }
             finally
             {

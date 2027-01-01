@@ -53,15 +53,15 @@ namespace CS2MCP
         }
 
         [SettingsUISection(GroupRoads)]
-        [SettingsUISlider(min = 200f, max = 3000f, step = 50f)]
+        [SettingsUISlider(min = CityPlanLimits.MinPrimarySpacing, max = CityPlanLimits.MaxPrimarySpacing, step = 50f)]
         public int Primary { get; set; }
 
         [SettingsUISection(GroupRoads)]
-        [SettingsUISlider(min = 200f, max = 2000f, step = 25f)]
+        [SettingsUISlider(min = CityPlanLimits.MinSecondarySpacing, max = CityPlanLimits.MaxSecondarySpacing, step = 25f)]
         public int Secondary { get; set; }
 
         [SettingsUISection(GroupRoads)]
-        [SettingsUISlider(min = 200f, max = 1000f, step = 25f)]
+        [SettingsUISlider(min = CityPlanLimits.MinLocalSpacing, max = CityPlanLimits.MaxLocalSpacing, step = 25f)]
         public int Local { get; set; }
 
         [SettingsUISection(GroupRoads)]

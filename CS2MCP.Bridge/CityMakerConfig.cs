@@ -67,9 +67,9 @@ namespace CS2MCP
 
         public void Sanitize()
         {
-            Primary = Primary <= 0 ? 0 : Math.Max(200, Math.Min(5000, Primary));
-            Secondary = Secondary <= 0 ? 0 : Math.Max(200, Math.Min(5000, Secondary));
-            Local = Local <= 0 ? 0 : Math.Max(200, Math.Min(5000, Local));
+            Primary = CityPlanLimits.ClampPrimary(Primary);
+            Secondary = CityPlanLimits.ClampSecondary(Secondary);
+            Local = CityPlanLimits.ClampLocal(Local);
             if (Primary == 0 && Secondary == 0 && Local == 0)
             {
                 Primary = 800;
@@ -177,6 +177,10 @@ namespace CS2MCP
                         ? "config.json 损坏，已从 .bak 恢复（原文件保留为 .corrupt）"
                         : "config.json 损坏，已从 .bak 读取但写回失败";
                     Mod.Log.Warn("city-maker config recovered from .bak backup healer=" + healed);
+                }
+                if (!recoveredFromBackup)
+                {
+                    LastIssue = "";
                 }
                 int version = ReadInt(parsed, "version", 0);
                 // Run migrations against the raw values first; sanitizing before
@@ -337,6 +341,11 @@ namespace CS2MCP
             {
                 string path = ConfigPath;
                 AtomicFile.WriteAllText(path, ToJObject().ToString(Newtonsoft.Json.Formatting.Indented));
+                if (!string.IsNullOrEmpty(LastIssue)
+                    && LastIssue.StartsWith("config.json 保存失败", StringComparison.Ordinal))
+                {
+                    LastIssue = "";
+                }
             }
             catch (Exception e)
             {

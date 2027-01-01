@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 
@@ -67,6 +68,31 @@ namespace CS2MCP
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// A dirty marker written before a build can be auto-cleared when the
+        /// loaded ledger was saved at or after the marker timestamp: the build
+        /// finished its save but crashed before removing the marker.
+        /// </summary>
+        public static bool ShouldAutoRecover(string markerText, DateTime ledgerUpdatedUtc)
+        {
+            if (string.IsNullOrWhiteSpace(markerText))
+            {
+                return false;
+            }
+            string trimmed = markerText.Trim();
+            int space = trimmed.IndexOf(' ');
+            string token = space >= 0 ? trimmed.Substring(0, space) : trimmed;
+            if (!DateTime.TryParse(
+                    token,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind,
+                    out DateTime markerUtc))
+            {
+                return false;
+            }
+            return ledgerUpdatedUtc.ToUniversalTime() >= markerUtc.ToUniversalTime();
         }
     }
 }

@@ -9,20 +9,37 @@ namespace CS2MCP
     internal static class CityPlanLimits
     {
         public const int MinPrimarySpacing = 200;
+        public const int MaxPrimarySpacing = 3000;
         public const int MinSecondarySpacing = 200;
+        public const int MaxSecondarySpacing = 2000;
         public const int MinLocalSpacing = 200;
-        public const int MaxSpacing = 5000;
+        public const int MaxLocalSpacing = 1000;
         public const int MaxGridLinesPerAxis = 100;
         public const int MaxGridEdges = 15000;
         public const int MaxPlanPieces = 30000;
 
-        public static int ClampSpacing(int value, int min)
+        public static int ClampSpacing(int value, int min, int max)
         {
             if (value <= 0)
             {
                 return 0;
             }
-            return Math.Max(min, Math.Min(MaxSpacing, value));
+            return Math.Max(min, Math.Min(max, value));
+        }
+
+        public static int ClampPrimary(int value)
+        {
+            return ClampSpacing(value, MinPrimarySpacing, MaxPrimarySpacing);
+        }
+
+        public static int ClampSecondary(int value)
+        {
+            return ClampSpacing(value, MinSecondarySpacing, MaxSecondarySpacing);
+        }
+
+        public static int ClampLocal(int value)
+        {
+            return ClampSpacing(value, MinLocalSpacing, MaxLocalSpacing);
         }
 
         public static long EdgeCount(int xLines, int zLines)

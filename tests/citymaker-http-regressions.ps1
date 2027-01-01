@@ -19,6 +19,16 @@ function Post-Json([string]$path) {
     Invoke-RestMethod -Method Post -Uri ($BridgeUrl + $path) -TimeoutSec $TimeoutSec
 }
 
+function Get-HttpStatus([string]$path, [string]$method = 'GET', [hashtable]$headers = @{}) {
+    try {
+        $response = Invoke-WebRequest -Uri ($BridgeUrl + $path) -Method $method -Headers $headers -TimeoutSec 10
+        return [int]$response.StatusCode
+    }
+    catch {
+        return [int]$_.Exception.Response.StatusCode
+    }
+}
+
 function Read-LogDelta([string]$logPath, [long]$offset) {
     $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
     $fs = [System.IO.File]::Open($logPath, 'Open', 'Read', $share)
@@ -37,12 +47,23 @@ function Read-LogDelta([string]$logPath, [long]$offset) {
 $state = Get-Json '/state'
 Assert ($state.gameMode -eq 'Game') 'integration test must run inside a loaded city'
 
+# Security boundary checks: mutating GET rejected, cross-origin rejected.
+Assert ((Get-HttpStatus '/citymaker/start' 'GET') -eq 405) 'GET on mutating endpoint returns 405'
+Assert ((Get-HttpStatus '/state' 'GET' @{ Origin = 'http://evil.invalid' }) -eq 403) 'cross-origin request returns 403'
+
 $logPath = Join-Path $env:USERPROFILE 'AppData\LocalLow\Colossal Order\Cities Skylines II\Logs\city-maker.log'
 Assert (Test-Path $logPath) "bridge log not found: $logPath"
 
 # Pause so the second query can reuse the captured city snapshot.
 [void](Post-Json '/sim/control?paused=true')
 Start-Sleep -Milliseconds 200
+
+# Non-finite query floats are rejected and fall back to a finite config value.
+$nanPlan = Get-Json '/plan/city?waterDepth=NaN&maxWaterWidth=Infinity&limit=1'
+Assert ($nanPlan.ok -eq $true) 'plan accepts NaN/Infinity query by fallback'
+Assert ([double]$nanPlan.parameters.waterDepth -ge 0.05 -and [double]$nanPlan.parameters.waterDepth -le 50) 'waterDepth fallback finite'
+Assert ([double]$nanPlan.parameters.maxWaterWidth -ge 20 -and [double]$nanPlan.parameters.maxWaterWidth -le 2000) 'maxWaterWidth fallback finite'
+
 $logOffset = (Get-Item $logPath).Length
 
 # Single-flight: two identical concurrent plan requests should share one job.
@@ -112,6 +133,12 @@ finally {
         Remove-Item (Join-Path $configDir $name) -Force -ErrorAction SilentlyContinue
     }
 }
+
+# Recovery path: a valid config load clears the previous configIssue.
+$afterRestorePlan = Get-Json '/plan/city?limit=1'
+Assert ($afterRestorePlan.ok -eq $true) 'plan works after restoring config'
+$clearedStatus = Get-Json '/citymaker/status'
+Assert ([string]::IsNullOrEmpty($clearedStatus.configIssue)) 'configIssue clears after valid config load'
 
 [void](Post-Json '/sim/control?paused=false')
 Write-Output "$checks city-maker HTTP integration checks passed."

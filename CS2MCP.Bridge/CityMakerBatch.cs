@@ -27,8 +27,8 @@ namespace CS2MCP
     /// </summary>
     public sealed partial class CityMakerBuildSystem
     {
-        private const int BatchSettleFrames = 30;
-        private const int BatchMaxWaitFrames = 3600;
+        private const float BatchSettleSeconds = 0.5f;
+        private const float BatchMaxWaitSeconds = 60f;
         private const float BatchMatchTolerance = 3.5f;
         private const string BatchNotAppliedMessage = "batch definition not applied by game (blocked by validation or overlapping)";
         private const float BatchCellSize = 32f;
@@ -42,7 +42,8 @@ namespace CS2MCP
         private bool m_BatchWaiting;
         private bool m_BatchStopRequested;
         private int m_BatchWaitFrames;
-        private int m_BatchSettleFrames;
+        private float m_BatchWaitStartedAt;
+        private float m_BatchSettleStartedAt;
         private int m_BatchProcessed;
         private int m_BatchTotal;
         private int m_BatchSubmitted;
@@ -64,7 +65,8 @@ namespace CS2MCP
             m_BatchWaiting = false;
             m_BatchStopRequested = false;
             m_BatchWaitFrames = 0;
-            m_BatchSettleFrames = 0;
+            m_BatchWaitStartedAt = 0f;
+            m_BatchSettleStartedAt = -1f;
             m_BatchProcessed = 0;
             m_BatchTotal = 0;
             m_BatchSubmitted = 0;
@@ -129,7 +131,8 @@ namespace CS2MCP
             m_BatchSubmitted = 0;
             m_BatchProcessed = 0;
             m_BatchWaitFrames = 0;
-            m_BatchSettleFrames = 0;
+            m_BatchWaitStartedAt = 0f;
+            m_BatchSettleStartedAt = -1f;
             m_BatchWaiting = false;
             m_BatchStopRequested = false;
             m_BatchNeedsSubmit = true;
@@ -281,7 +284,8 @@ namespace CS2MCP
             m_BatchProcessed = 0;
             m_BatchWaiting = true;
             m_BatchWaitFrames = 0;
-            m_BatchSettleFrames = 0;
+            m_BatchWaitStartedAt = UnityEngine.Time.realtimeSinceStartup;
+            m_BatchSettleStartedAt = -1f;
             m_Message = $"已提交 {m_BatchSubmitted} 条道路定义，等待游戏应用…";
             Mod.Log.Info($"city-maker batch submitted: {m_BatchSubmitted} definitions (pre-submit failed: {m_BatchTotal - m_BatchSubmitted})");
         }
@@ -289,6 +293,7 @@ namespace CS2MCP
         private void StepBatchCreate()
         {
             m_BatchWaitFrames++;
+            float now = UnityEngine.Time.realtimeSinceStartup;
             int pending = m_PendingDefinitionQuery.CalculateEntityCount();
             m_BatchProcessed = math.clamp(m_BatchSubmitted - pending, 0, m_BatchSubmitted);
             if (m_BatchWaitFrames % 30 == 0 || pending == 0)
@@ -297,17 +302,21 @@ namespace CS2MCP
             }
             if (pending == 0)
             {
-                m_BatchSettleFrames++;
-                if (m_BatchSettleFrames >= BatchSettleFrames)
+                if (m_BatchSettleStartedAt < 0f)
+                {
+                    m_BatchSettleStartedAt = now;
+                }
+                if (now - m_BatchSettleStartedAt >= BatchSettleSeconds)
                 {
                     FinalizeBatch();
                 }
                 return;
             }
-            m_BatchSettleFrames = 0;
-            if (m_BatchWaitFrames > BatchMaxWaitFrames)
+            m_BatchSettleStartedAt = -1f;
+            float elapsed = now - m_BatchWaitStartedAt;
+            if (elapsed > BatchMaxWaitSeconds)
             {
-                Mod.Log.Warn($"city-maker batch apply timeout: {pending} definitions still pending after {m_BatchWaitFrames} frames");
+                Mod.Log.Warn($"city-maker batch apply timeout: {pending} definitions still pending after {elapsed:F1}s");
                 FinalizeBatch();
             }
         }

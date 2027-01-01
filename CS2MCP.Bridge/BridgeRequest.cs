@@ -23,6 +23,10 @@ namespace CS2MCP
         public string Token;
         public DateTime? ExpiresUtc;
 
+        // Internal city-maker planning path: avoids main-thread JSON parsing.
+        internal bool IsInternalPlanRequest { get; set; }
+        internal CityPlanResult InternalPlanResult { get; set; }
+
         private volatile bool m_Cancelled;
         private readonly object m_CancelLock = new object();
         private Action m_OnCancel;
@@ -103,7 +107,9 @@ namespace CS2MCP
         {
             value = 0f;
             return Query.TryGetValue(key, out string raw)
-                && float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+                && float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                && !float.IsNaN(value)
+                && !float.IsInfinity(value);
         }
 
         public bool TryGetBool(string key, out bool value)

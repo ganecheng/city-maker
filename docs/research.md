@@ -39,15 +39,18 @@
   `edgeMargin`、`obstacleClearance`、`riverBankClearance`、`crossingSpacing`、
   `maxWaterWidth`、`waterDepth`、`sampleStep`、`buildingClearance`、
   `avoidBuildings`、`allowSteepCorridor`；默认值见 README，配置版本 v10（自动迁移）。
-- 范围：非零间距最小 `200 m`；单轴最多 100 条线、最多 15000 条边、最多 30000 个零件。
+- 范围：非零间距 `200..3000 / 200..2000 / 200..1000 m`（与 Options 滑条统一）；单轴
+  最多 100 条线、最多 15000 条边、最多 30000 个零件；`TryGetFloat` 拒绝 NaN/Infinity。
 - `config.json` 位于 `ModsData/CityMaker/config.json`；Options 的 `Apply()` 写回该文件，
   `/plan/city` 查询参数可覆盖单次调用。
 - `config.json` 与 `ledger-<city>.json` 使用 `.tmp` + `File.Replace` + `.bak` 原子写。
   主文件损坏时依次尝试 `.bak`（恢复并保留唯一 `.corrupt[-时间戳]`）；无可用配置时
   隔离为 `.corrupt[-时间戳]`、立即写回默认值并暴露 `configIssue`。
 - 账本构建前写 `ledger-<city>.json.dirty`，任务终止（成功/失败/取消）且保存无错时由
-  `RestoreSimulation` 清除；遗留 dirty、账本不可读/结构异常或保存失败分别通过
-  `ledgerDirty` / `ledgerCorrupt` / `ledgerSaveError` 阻止再次生成。
+  `RestoreSimulation` 清除；加载时若账本 `updated` ≥ dirty 标记时间则自动清理标记，
+  否则遗留 dirty、账本不可读/结构异常或保存失败分别通过 `ledgerDirty` /
+  `ledgerCorrupt` / `ledgerSaveError` 阻止再次生成。账本匹配优先 `index/version`，
+  指纹兜底；合法配置加载/保存后自动清除旧 `configIssue`。
 
 ## 异步规划与请求安全
 
@@ -58,7 +61,10 @@
   `CityPlanJob`，最多 1 个活动/排队任务，后台计算用 `SemaphoreSlim(1,1)` 串行；内部
   `CityMakerBuildSystem` 规划另有 60 秒超时 watchdog。
 - 快照复用仅在同一城市、模拟暂停、10 秒内且道路/建筑数量未变时生效；采集新快照前
-  先清空旧缓存，桥接 mutating 请求、游戏加载和开始建设会主动失效快照缓存。
+  先清空旧缓存并记录估算内存，超过 512 MB 返回错误；游戏加载会取消所有旧 PlanJob
+  并清空快照，桥接 mutating 请求和开始建设也会失效快照缓存。内部规划使用
+  `CityPlanResult` POCO 直传主线程，HTTP 响应仍保持原 JSON 字段。批量等待按秒计算
+  （settle 0.5s / timeout 60s），避免帧率影响。
 - `BridgeRequest.OnCancel` 与 `CancellationToken` 覆盖水域 mask/采样、网格行、水域
   run、路口候选、零件生成、统计/响应遍历、隧道采样/障碍/分区循环；Stop、HTTP 超时、
   内部超时或 waiter 全部取消时尽快退出后台计算。
@@ -83,10 +89,11 @@
 ## 验证与已知限制
 
 - 已覆盖：13 张内置地图全量构建历史验证 0 失败；Plains 默认规划 `3102` 件 /
-  `78` 个隧道方案；`12 + 46` 项离线回归检查（网格上限、请求过期/取消、异步完成、
-  原子写/唯一 `.corrupt`、`.bak` 恢复、dirty marker 生命周期）；`18` 项 HTTP 集成
-  检查（`tests/citymaker-http-regressions.ps1`，需游戏运行：single-flight、快照复用、
-  规划取消、配置隔离恢复）。
+  `78` 个隧道方案；`12 + 60` 项离线回归检查（网格/范围、NaN 拒绝、请求过期/取消、
+  异步完成、POCO JSON 名保持、原子写/唯一 `.corrupt`、`.bak` 恢复、dirty 标记与
+  自动恢复判定）；`25` 项 HTTP 集成检查（`tests/citymaker-http-regressions.ps1`，需
+  游戏运行：single-flight、快照复用、规划取消、GET/Origin 安全边界、NaN 回退、
+  配置隔离与告警清除）。
 - 已知限制：既有普通道路整边避让，不自动切分接入；不建立高速互通立交；不支持自动
   跨线桥；大水域/陡坡/建筑区域可能留下缺口；生成结果依赖当前地图与游戏 1.7.0f1；
   未做全地图长时间交通仿真。
