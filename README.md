@@ -18,17 +18,19 @@ Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到
 - **异步规划**：点击开始后先暂停模拟并进入“规划中”，后台线程用主线程采集的
   地形/水域/既有路网快照计算，完成后回主线程提交。`/plan/city` 严格单飞（最多 1 个
   规划任务），暂停期间可复用城市快照；新快照采集前先释放旧缓存并记录内存占用，
-  超过 512 MB 直接拒绝。Stop、HTTP 超时或内部 60 秒超时会取消规划，并在主要计算循环
-  中检查取消；内部规划结果直接以 POCO 传递，不再经 JSON 往返。
+  超过 512 MB 直接拒绝，模拟恢复运行或 TTL 到期后自动释放缓存。Stop、HTTP 超时或内部
+  60 秒超时会取消规划，并在主要计算循环中检查取消；内部规划结果直接以 POCO 传递，
+  且仅在存在 HTTP 等待者时才构建 JSON 响应。
 - **精简面板**：左上角 CM 按钮打开面板，仅显示状态、进度、开始/停止、失败摘要、
   已拆道路与异常提示；状态文字单行显示（悬停看全文）。
 - **参数配置**：在游戏原生 **选项 → city-maker** 中调整，修改后写回 `config.json`；
   `/plan/city` 查询参数可临时覆盖。
 - **持久化安全**：`config.json` 与账本 `ledger-<city>.json` 使用临时文件 + 原子替换
   + `.bak` 备份；损坏文件尝试恢复并保留唯一的 `.corrupt[-时间戳]`，无备份的损坏配置
-  隔离后立即写回默认值并提示，恢复合法配置后告警自动清除；账本构建前写 `.dirty`
-  标记、完成后清除，若账本 `updated` 时间晚于标记则自动清理，否则遗留 dirty、
-  账本不可读或保存失败都会阻止再次生成并提示。
+  隔离后立即写回默认值并提示（启动阶段双 Load 不会立即清掉告警），后续合法配置加载
+  后告警自动清除；账本构建前写 `.dirty` 标记、完成后清除，若账本 `updated` 时间晚于
+  标记则自动清理，否则遗留 dirty（可在面板或 `POST /citymaker/ledger/clear-dirty`
+  手动清除）、账本不可读或保存失败都会阻止再次生成并提示。
 
 ## 安装与构建
 
@@ -49,9 +51,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 - 停用模组：把 `Mods\CityMaker` 重命名为 `.CityMaker`。
 - 开发启动/设置备份恢复：`scripts\launch-game.ps1`。
 - 离线回归测试：`pwsh -NoProfile -ExecutionPolicy Bypass -File tests\bridge-regressions.ps1`
-  （12 项网格校验 + 60 项 P0/P1 回归检查；需要 PowerShell 7）。
+  （12 项网格校验 + 69 项 P0/P1 回归检查；需要 PowerShell 7）。
 - HTTP 集成测试（游戏内进入城市后运行）：`pwsh -File tests\citymaker-http-regressions.ps1`
-  （25 项检查：single-flight、快照复用、规划取消、安全边界、NaN 回退、配置隔离与告警清除）。
+  （27 项检查：single-flight、快照复用、规划取消、安全边界、NaN 回退、配置隔离与告警清除、dirty 清除接口）。
 
 ## 使用
 
@@ -86,8 +88,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 | `avoidBuildings`      |   true | 是否避让建筑/设施 |
 | `allowSteepCorridor`  |   true | 是否允许隧道走廊跨陡坡 |
 
-- `primary`/`secondary`/`local` 非零值最小 200 m（0 表示关闭该级）；网格硬上限为
-  100 线/轴、15000 边、30000 个零件，超限时 `/plan/city` 返回 400。
+- 间距范围 `200..3000 / 200..2000 / 200..1000 m`（0 表示关闭该级）；其余参数范围由
+  `CityPlanLimits` 统一供 Config/Options/查询共用，Sanitize 改动会自动写回配置；网格
+  硬上限为 100 线/轴、15000 边、30000 个零件，超限时 `/plan/city` 返回 400。
 - `config.json` / 账本写入为原子替换；主文件损坏时尝试 `.bak` 恢复，无法恢复的配置
   会隔离为 `.corrupt` 并使用默认值，损坏或保存失败的账本会阻止再次生成。
 

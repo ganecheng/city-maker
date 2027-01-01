@@ -49,7 +49,10 @@ Assert ($state.gameMode -eq 'Game') 'integration test must run inside a loaded c
 
 # Security boundary checks: mutating GET rejected, cross-origin rejected.
 Assert ((Get-HttpStatus '/citymaker/start' 'GET') -eq 405) 'GET on mutating endpoint returns 405'
+Assert ((Get-HttpStatus '/citymaker/ledger/clear-dirty' 'GET') -eq 405) 'GET on clear-dirty returns 405'
 Assert ((Get-HttpStatus '/state' 'GET' @{ Origin = 'http://evil.invalid' }) -eq 403) 'cross-origin request returns 403'
+$clearDirty = Post-Json '/citymaker/ledger/clear-dirty'
+Assert ($clearDirty.ok -eq $true -and $clearDirty.status.ledgerDirty -eq $false) 'clear-dirty endpoint succeeds when clean'
 
 $logPath = Join-Path $env:USERPROFILE 'AppData\LocalLow\Colossal Order\Cities Skylines II\Logs\city-maker.log'
 Assert (Test-Path $logPath) "bridge log not found: $logPath"

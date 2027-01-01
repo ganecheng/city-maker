@@ -14,6 +14,12 @@ namespace CS2MCP
     {
         public const int CurrentVersion = 10;
         public static string LastIssue { get; private set; } = "";
+        private static bool s_SuppressIssueClear;
+
+        public static void SetIssueClearSuppressed(bool value)
+        {
+            s_SuppressIssueClear = value;
+        }
 
         public int Primary = 800;
         public int Secondary = 400;
@@ -65,8 +71,22 @@ namespace CS2MCP
             };
         }
 
-        public void Sanitize()
+        public bool Sanitize()
         {
+            int oldPrimary = Primary;
+            int oldSecondary = Secondary;
+            int oldLocal = Local;
+            float oldSlope = MaxTerrainSlope;
+            float oldWaterDepth = WaterDepth;
+            float oldMaxWaterWidth = MaxWaterWidth;
+            float oldCrossingSpacing = CrossingSpacing;
+            float oldSampleStep = SampleStep;
+            float oldBuildingClearance = BuildingClearance;
+            float oldJunctionClearance = JunctionClearance;
+            float oldEdgeMargin = EdgeMargin;
+            float oldObstacleClearance = ObstacleClearance;
+            float oldRiverBankClearance = RiverBankClearance;
+
             Primary = CityPlanLimits.ClampPrimary(Primary);
             Secondary = CityPlanLimits.ClampSecondary(Secondary);
             Local = CityPlanLimits.ClampLocal(Local);
@@ -76,16 +96,35 @@ namespace CS2MCP
                 Secondary = 400;
                 Local = 200;
             }
-            MaxTerrainSlope = Clamp(MaxTerrainSlope, 0.02f, 0.5f, 0.18f);
-            WaterDepth = Math.Max(0.05f, Math.Min(50f, IsFinite(WaterDepth) ? WaterDepth : 0.3f));
-            MaxWaterWidth = Math.Max(20f, Math.Min(2000f, IsFinite(MaxWaterWidth) ? MaxWaterWidth : 600f));
-            CrossingSpacing = Clamp(CrossingSpacing, 100f, 5000f, 600f);
-            SampleStep = Clamp(SampleStep, 5f, 100f, 15f);
-            BuildingClearance = Clamp(BuildingClearance, 0f, 20f, 2f);
-            JunctionClearance = Clamp(JunctionClearance, 0f, 100f, 44f);
-            EdgeMargin = Clamp(EdgeMargin, 0f, 1000f, 600f);
-            ObstacleClearance = Clamp(ObstacleClearance, 0f, 100f, 8f);
-            RiverBankClearance = Clamp(RiverBankClearance, 0f, 100f, 8f);
+            MaxTerrainSlope = Clamp(MaxTerrainSlope,
+                CityPlanLimits.MinTerrainSlope, CityPlanLimits.MaxTerrainSlope, 0.18f);
+            WaterDepth = IsFinite(WaterDepth)
+                ? CityPlanLimits.Clamp(WaterDepth, CityPlanLimits.MinWaterDepth, CityPlanLimits.MaxWaterDepth)
+                : 0.3f;
+            MaxWaterWidth = IsFinite(MaxWaterWidth)
+                ? CityPlanLimits.Clamp(MaxWaterWidth, CityPlanLimits.MinMaxWaterWidth, CityPlanLimits.MaxMaxWaterWidth)
+                : 600f;
+            CrossingSpacing = Clamp(CrossingSpacing,
+                CityPlanLimits.MinCrossingSpacing, CityPlanLimits.MaxCrossingSpacing, 600f);
+            SampleStep = Clamp(SampleStep,
+                CityPlanLimits.MinSampleStep, CityPlanLimits.MaxSampleStep, 15f);
+            BuildingClearance = Clamp(BuildingClearance,
+                CityPlanLimits.MinBuildingClearance, CityPlanLimits.MaxBuildingClearance, 2f);
+            JunctionClearance = Clamp(JunctionClearance,
+                CityPlanLimits.MinJunctionClearance, CityPlanLimits.MaxJunctionClearance, 44f);
+            EdgeMargin = Clamp(EdgeMargin,
+                CityPlanLimits.MinEdgeMargin, CityPlanLimits.MaxEdgeMargin, 600f);
+            ObstacleClearance = Clamp(ObstacleClearance,
+                CityPlanLimits.MinObstacleClearance, CityPlanLimits.MaxObstacleClearance, 8f);
+            RiverBankClearance = Clamp(RiverBankClearance,
+                CityPlanLimits.MinRiverBankClearance, CityPlanLimits.MaxRiverBankClearance, 8f);
+
+            return Primary != oldPrimary || Secondary != oldSecondary || Local != oldLocal
+                || MaxTerrainSlope != oldSlope || WaterDepth != oldWaterDepth
+                || MaxWaterWidth != oldMaxWaterWidth || CrossingSpacing != oldCrossingSpacing
+                || SampleStep != oldSampleStep || BuildingClearance != oldBuildingClearance
+                || JunctionClearance != oldJunctionClearance || EdgeMargin != oldEdgeMargin
+                || ObstacleClearance != oldObstacleClearance || RiverBankClearance != oldRiverBankClearance;
         }
 
         public JObject ToJObject()
@@ -146,6 +185,10 @@ namespace CS2MCP
             {
                 if (!File.Exists(path))
                 {
+                    if (!s_SuppressIssueClear)
+                    {
+                        LastIssue = "";
+                    }
                     config.Save();
                     return config;
                 }
@@ -178,7 +221,7 @@ namespace CS2MCP
                         : "config.json 损坏，已从 .bak 读取但写回失败";
                     Mod.Log.Warn("city-maker config recovered from .bak backup healer=" + healed);
                 }
-                if (!recoveredFromBackup)
+                if (!recoveredFromBackup && !s_SuppressIssueClear)
                 {
                     LastIssue = "";
                 }
@@ -274,8 +317,8 @@ namespace CS2MCP
                         }
                     }
                 }
-                config.Sanitize();
-                if (version < CurrentVersion || recoveredFromBackup)
+                bool sanitized = config.Sanitize();
+                if (version < CurrentVersion || recoveredFromBackup || sanitized)
                 {
                     config.Save();
                 }

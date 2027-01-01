@@ -24,6 +24,13 @@ namespace CS2MCP
             check(CityPlanLimits.ClampLocal(99999) == 1000, "local clamps at max");
             check(CityPlanLimits.ClampSecondary(1) == 200, "secondary below minimum clamps up");
             check(CityPlanLimits.ClampLocal(1) == 200, "local below minimum clamps up");
+            check(CityPlanLimits.MaxWaterDepth == 5f && CityPlanLimits.MaxWaterDepthCm == 500, "water depth range unified");
+            check(CityPlanLimits.MaxCrossingSpacing == 3000, "crossing spacing max unified");
+            check(CityPlanLimits.MaxObstacleClearance == 50 && CityPlanLimits.MaxRiverBankClearance == 50, "clearance max unified");
+            check(CityPlanLimits.MinJunctionClearance == 20 && CityPlanLimits.MaxJunctionClearance == 120, "junction clearance range unified");
+            check(!CityPlanLimits.IsPlanTimedOut(0f, 59.9f, 60f), "plan timeout not reached");
+            check(CityPlanLimits.IsPlanTimedOut(0f, 60f, 60f), "plan timeout reached");
+            check(CityPlanLimits.IsPlanTimedOut(10f, 71f, 60f), "plan timeout after start offset");
             check(CityPlanLimits.EdgeCount(65, 65) == 8192, "default grid edge count");
             check(!CityPlanLimits.ExceedsGrid(65, 65, out long defaultEdges) && defaultEdges == 8192, "default grid allowed");
             check(CityPlanLimits.ExceedsGrid(105, 105, out long denseEdges) && denseEdges == 21632, "dense grid rejected");
@@ -152,6 +159,21 @@ namespace CS2MCP
                 };
                 string demoJson = Newtonsoft.Json.JsonConvert.SerializeObject(demolition);
                 check(demoJson.Contains("\"index\":7") && demoJson.Contains("\"version\":3"), "demolition JSON names preserved");
+
+                // Failed atomic write surfaces the error and leaves no temp file.
+                string blockedDir = Path.Combine(dir, "not-a-directory");
+                File.WriteAllText(blockedDir, "x");
+                bool threw = false;
+                try
+                {
+                    AtomicFile.WriteAllText(Path.Combine(blockedDir, "state.json"), "v");
+                }
+                catch
+                {
+                    threw = true;
+                }
+                check(threw, "atomic write failure surfaces exception");
+                check(!File.Exists(Path.Combine(blockedDir, "state.json.tmp")), "failed atomic write leaves no temp");
             }
             finally
             {

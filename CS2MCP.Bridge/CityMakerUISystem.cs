@@ -34,6 +34,7 @@ namespace CS2MCP
             AddBinding(m_PanelState);
             AddBinding(new TriggerBinding<string>(Group, "start", OnStart, ValueReaders.Create<string>()));
             AddBinding(new TriggerBinding<string>(Group, "stop", OnStop, ValueReaders.Create<string>()));
+            AddBinding(new TriggerBinding<string>(Group, "clearLedgerDirty", OnClearLedgerDirty, ValueReaders.Create<string>()));
         }
 
         private void OnStart(string query)
@@ -45,6 +46,12 @@ namespace CS2MCP
         private void OnStop(string _)
         {
             m_Builder.Stop(out string __);
+            PushState();
+        }
+
+        private void OnClearLedgerDirty(string _)
+        {
+            m_Builder.ClearLedgerDirtyFlag(out string __);
             PushState();
         }
 

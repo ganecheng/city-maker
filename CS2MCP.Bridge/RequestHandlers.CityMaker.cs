@@ -68,5 +68,17 @@ namespace CS2MCP
             }, ok ? 200 : 409);
         }
 
+        private BridgeResponse ClearCityMakerLedgerDirty()
+        {
+            CityMakerBuildSystem builder = World.GetOrCreateSystemManaged<CityMakerBuildSystem>();
+            bool ok = builder.ClearLedgerDirtyFlag(out string error);
+            return BridgeResponse.Json(new
+            {
+                ok,
+                error,
+                status = JObject.Parse(builder.StatusJson()),
+            }, ok ? 200 : 409);
+        }
+
     }
 }

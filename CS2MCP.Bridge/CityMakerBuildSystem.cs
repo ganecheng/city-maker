@@ -226,6 +226,31 @@ namespace CS2MCP
             }
         }
 
+        public bool ClearLedgerDirtyFlag(out string error)
+        {
+            error = null;
+            EnsureLedgerLoaded();
+            if (string.IsNullOrEmpty(m_LedgerCity))
+            {
+                error = "当前未加载城市账本";
+                return false;
+            }
+            if (!m_LedgerDirty)
+            {
+                return true;
+            }
+            if (!LedgerDirtyMarker.Clear(GetLedgerPath(m_LedgerCity)))
+            {
+                error = "无法删除账本 dirty 标记";
+                return false;
+            }
+            m_LedgerDirty = false;
+            m_LedgerDirtyReason = "";
+            Mod.Log.Info($"city-maker ledger dirty marker manually cleared for '{m_LedgerCity}'");
+            NotifyStatusChanged();
+            return true;
+        }
+
         private void ClearLedgerDirty()
         {
             if (string.IsNullOrEmpty(m_LedgerCity) || m_LedgerCorrupt || m_LedgerDirty
@@ -761,7 +786,10 @@ namespace CS2MCP
             }
             if (!m_PlanRequest.IsCompleted)
             {
-                if (UnityEngine.Time.realtimeSinceStartup - m_PlanStartedAt < PlanTimeoutSeconds)
+                if (!CityPlanLimits.IsPlanTimedOut(
+                        m_PlanStartedAt,
+                        UnityEngine.Time.realtimeSinceStartup,
+                        PlanTimeoutSeconds))
                 {
                     return;
                 }

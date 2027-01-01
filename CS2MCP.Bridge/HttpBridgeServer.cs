@@ -203,7 +203,8 @@ namespace CS2MCP
                 || path == "/transit/lines/create"
                 || path == "/transit/lines/delete"
                 || path == "/citymaker/start"
-                || path == "/citymaker/stop";
+                || path == "/citymaker/stop"
+                || path == "/citymaker/ledger/clear-dirty";
         }
 
         private static BridgeResponse HandlePing()

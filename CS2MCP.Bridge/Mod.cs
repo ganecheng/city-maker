@@ -16,6 +16,7 @@ namespace CS2MCP
 
         public void OnLoad(UpdateSystem updateSystem)
         {
+            CityMakerConfig.SetIssueClearSuppressed(true);
             try
             {
                 m_Settings = new CityMakerSettings(this);
@@ -29,6 +30,10 @@ namespace CS2MCP
             catch (Exception e)
             {
                 Log.Warn($"city-maker settings registration failed: {e.GetType().Name}: {e.Message}");
+            }
+            finally
+            {
+                CityMakerConfig.SetIssueClearSuppressed(false);
             }
 
             Log.Info($"{Name} {Version} loading, registering bridge systems");

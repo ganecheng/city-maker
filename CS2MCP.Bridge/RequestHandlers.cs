@@ -111,6 +111,8 @@ namespace CS2MCP
                     return StartCityMakerBuild(request);
                 case "/citymaker/stop":
                     return StopCityMakerBuild();
+                case "/citymaker/ledger/clear-dirty":
+                    return ClearCityMakerLedgerDirty();
                 case "/city/loan":
                     return GetLoan();
                 case "/city/loan/set":

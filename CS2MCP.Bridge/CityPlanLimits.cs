@@ -18,6 +18,40 @@ namespace CS2MCP
         public const int MaxGridEdges = 15000;
         public const int MaxPlanPieces = 30000;
 
+        public const int MinTerrainSlopePercent = 2;
+        public const int MaxTerrainSlopePercent = 50;
+        public const float MinTerrainSlope = 0.02f;
+        public const float MaxTerrainSlope = 0.5f;
+        public const int MinJunctionClearance = 20;
+        public const int MaxJunctionClearance = 120;
+        public const int MinEdgeMargin = 0;
+        public const int MaxEdgeMargin = 1000;
+        public const int MinBuildingClearance = 0;
+        public const int MaxBuildingClearance = 20;
+        public const int MinCrossingSpacing = 100;
+        public const int MaxCrossingSpacing = 3000;
+        public const int MinObstacleClearance = 0;
+        public const int MaxObstacleClearance = 50;
+        public const int MinRiverBankClearance = 0;
+        public const int MaxRiverBankClearance = 50;
+        public const float MinWaterDepth = 0.05f;
+        public const float MaxWaterDepth = 5f;
+        public const int MinWaterDepthCm = 5;
+        public const int MaxWaterDepthCm = 500;
+        public const float MinMaxWaterWidth = 20f;
+        public const float MaxMaxWaterWidth = 2000f;
+        public const int MinSampleStep = 5;
+        public const int MaxSampleStep = 100;
+
+        public static float Clamp(float value, float min, float max)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value))
+            {
+                return min;
+            }
+            return Math.Max(min, Math.Min(max, value));
+        }
+
         public static int ClampSpacing(int value, int min, int max)
         {
             if (value <= 0)
@@ -62,6 +96,11 @@ namespace CS2MCP
         public static bool ExceedsPieceLimit(int pieces)
         {
             return pieces > MaxPlanPieces;
+        }
+
+        public static bool IsPlanTimedOut(float startedAt, float now, float timeoutSeconds)
+        {
+            return now - startedAt >= timeoutSeconds;
         }
     }
 }

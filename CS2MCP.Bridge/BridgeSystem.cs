@@ -139,6 +139,7 @@ namespace CS2MCP
                     RunDismissesPopups = false;
                 }
             }
+            m_Handlers?.TrimCityPlanSnapshotCache();
             int handled = 0;
             while (handled < MaxRequestsPerFrame && m_Pending.TryDequeue(out BridgeRequest request))
             {

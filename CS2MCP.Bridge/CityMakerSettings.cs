@@ -65,49 +65,49 @@ namespace CS2MCP
         public int Local { get; set; }
 
         [SettingsUISection(GroupRoads)]
-        [SettingsUISlider(min = 20f, max = 120f, step = 2f)]
+        [SettingsUISlider(min = CityPlanLimits.MinJunctionClearance, max = CityPlanLimits.MaxJunctionClearance, step = 2f)]
         public int JunctionClearance { get; set; }
 
         [SettingsUISection(GroupRoads)]
-        [SettingsUISlider(min = 0f, max = 1000f, step = 25f)]
+        [SettingsUISlider(min = CityPlanLimits.MinEdgeMargin, max = CityPlanLimits.MaxEdgeMargin, step = 25f)]
         public int EdgeMargin { get; set; }
 
         [SettingsUISection(GroupRoads)]
-        [SettingsUISlider(min = 0f, max = 20f, step = 1f)]
+        [SettingsUISlider(min = CityPlanLimits.MinBuildingClearance, max = CityPlanLimits.MaxBuildingClearance, step = 1f)]
         public int BuildingClearance { get; set; }
 
         [SettingsUISection(GroupRoads)]
         public bool AvoidBuildings { get; set; }
 
         [SettingsUISection(GroupTunnel)]
-        [SettingsUISlider(min = 2f, max = 50f, step = 1f)]
+        [SettingsUISlider(min = CityPlanLimits.MinTerrainSlopePercent, max = CityPlanLimits.MaxTerrainSlopePercent, step = 1f)]
         public int MaxTerrainSlopePercent { get; set; }
 
         [SettingsUISection(GroupTunnel)]
-        [SettingsUISlider(min = 100f, max = 3000f, step = 50f)]
+        [SettingsUISlider(min = CityPlanLimits.MinCrossingSpacing, max = CityPlanLimits.MaxCrossingSpacing, step = 50f)]
         public int CrossingSpacing { get; set; }
 
         [SettingsUISection(GroupTunnel)]
-        [SettingsUISlider(min = 0f, max = 50f, step = 1f)]
+        [SettingsUISlider(min = CityPlanLimits.MinObstacleClearance, max = CityPlanLimits.MaxObstacleClearance, step = 1f)]
         public int ObstacleClearance { get; set; }
 
         [SettingsUISection(GroupTunnel)]
-        [SettingsUISlider(min = 0f, max = 50f, step = 1f)]
+        [SettingsUISlider(min = CityPlanLimits.MinRiverBankClearance, max = CityPlanLimits.MaxRiverBankClearance, step = 1f)]
         public int RiverBankClearance { get; set; }
 
         [SettingsUISection(GroupTunnel)]
         public bool AllowSteepCorridor { get; set; }
 
         [SettingsUISection(GroupWater)]
-        [SettingsUISlider(min = 20f, max = 2000f, step = 20f)]
+        [SettingsUISlider(min = CityPlanLimits.MinMaxWaterWidth, max = CityPlanLimits.MaxMaxWaterWidth, step = 20f)]
         public int MaxWaterWidth { get; set; }
 
         [SettingsUISection(GroupWater)]
-        [SettingsUISlider(min = 5f, max = 500f, step = 5f)]
+        [SettingsUISlider(min = CityPlanLimits.MinWaterDepthCm, max = CityPlanLimits.MaxWaterDepthCm, step = 5f)]
         public int WaterDepthCm { get; set; }
 
         [SettingsUISection(GroupWater)]
-        [SettingsUISlider(min = 5f, max = 100f, step = 5f)]
+        [SettingsUISlider(min = CityPlanLimits.MinSampleStep, max = CityPlanLimits.MaxSampleStep, step = 5f)]
         public int SampleStep { get; set; }
 
         [SettingsUIButton]

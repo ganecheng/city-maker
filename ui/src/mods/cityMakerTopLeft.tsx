@@ -212,6 +212,19 @@ export const CityMakerTopLeft = () => {
               </Tooltip>
             )}
 
+            {state.ledgerDirty && !state.ledgerCorrupt && (
+              <div className={styles.actions}>
+                <Button
+                  className={styles.actionButton}
+                  variant="flat"
+                  onSelect={() => trigger("CityMaker", "clearLedgerDirty", "")}
+                  tooltipLabel="确认已检查账本并删除遗留 dirty 标记"
+                >
+                  清除 dirty 标记
+                </Button>
+              </div>
+            )}
+
             <div className={styles.actions}>
               <Button
                 className={styles.actionButton}

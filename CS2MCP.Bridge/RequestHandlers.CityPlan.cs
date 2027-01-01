@@ -165,6 +165,8 @@ namespace CS2MCP
             public CityPlanInputs Inputs;
             public readonly List<BridgeRequest> Waiters = new List<BridgeRequest>();
             public readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
+            public bool Sealed;
+            public volatile bool NeedsJson;
         }
 
         private const int MaxPlanJobs = 1;
@@ -477,25 +479,45 @@ namespace CS2MCP
             {
                 return BridgeResponse.Error(400, "region is empty: require minX < maxX and minZ < maxZ");
             }
-            float maxTerrainSlope = request.TryGetFloat("maxTerrainSlope", out float rawSlope) ? math.clamp(rawSlope, 0.02f, 0.5f) : config.MaxTerrainSlope;
-            float waterDepth = request.TryGetFloat("waterDepth", out float rawWaterDepth) ? math.clamp(rawWaterDepth, 0.05f, 50f) : config.WaterDepth;
-            float maxWaterWidth = request.TryGetFloat("maxWaterWidth", out float rawMaxWaterWidth) ? math.clamp(rawMaxWaterWidth, 20f, 2000f) : config.MaxWaterWidth;
-            float crossingSpacing = request.TryGetFloat("crossingSpacing", out float rawSpacing) ? math.clamp(rawSpacing, 100f, 5000f) : config.CrossingSpacing;
-            float sampleStep = request.TryGetFloat("sampleStep", out float rawSampleStep) ? math.clamp(rawSampleStep, 5f, 100f) : config.SampleStep;
+            float maxTerrainSlope = request.TryGetFloat("maxTerrainSlope", out float rawSlope)
+                ? math.clamp(rawSlope, CityPlanLimits.MinTerrainSlope, CityPlanLimits.MaxTerrainSlope)
+                : config.MaxTerrainSlope;
+            float waterDepth = request.TryGetFloat("waterDepth", out float rawWaterDepth)
+                ? math.clamp(rawWaterDepth, CityPlanLimits.MinWaterDepth, CityPlanLimits.MaxWaterDepth)
+                : config.WaterDepth;
+            float maxWaterWidth = request.TryGetFloat("maxWaterWidth", out float rawMaxWaterWidth)
+                ? math.clamp(rawMaxWaterWidth, CityPlanLimits.MinMaxWaterWidth, CityPlanLimits.MaxMaxWaterWidth)
+                : config.MaxWaterWidth;
+            float crossingSpacing = request.TryGetFloat("crossingSpacing", out float rawSpacing)
+                ? math.clamp(rawSpacing, CityPlanLimits.MinCrossingSpacing, CityPlanLimits.MaxCrossingSpacing)
+                : config.CrossingSpacing;
+            float sampleStep = request.TryGetFloat("sampleStep", out float rawSampleStep)
+                ? math.clamp(rawSampleStep, CityPlanLimits.MinSampleStep, CityPlanLimits.MaxSampleStep)
+                : config.SampleStep;
             int limit = request.TryGetInt("limit", out int rawLimit) ? math.clamp(rawLimit, 1, 2000) : 100;
             bool includeSegments = request.TryGetBool("segments", out bool rawSegments) && rawSegments;
             bool includePieces = request.TryGetBool("pieces", out bool rawPieces) && rawPieces;
             bool allowSteepCorridor = request.TryGetBool("allowSteepCorridor", out bool rawAllowSteepCorridor)
                 ? rawAllowSteepCorridor
                 : config.AllowSteepCorridor;
-            float buildingClearance = request.TryGetFloat("buildingClearance", out float rawClearance) ? math.clamp(rawClearance, 0f, 20f) : config.BuildingClearance;
+            float buildingClearance = request.TryGetFloat("buildingClearance", out float rawClearance)
+                ? math.clamp(rawClearance, CityPlanLimits.MinBuildingClearance, CityPlanLimits.MaxBuildingClearance)
+                : config.BuildingClearance;
             bool avoidBuildings = request.TryGetBool("avoidBuildings", out bool rawAvoidBuildings)
                 ? rawAvoidBuildings
                 : config.AvoidBuildings;
-            float junctionClearance = request.TryGetFloat("junctionClearance", out float rawJunctionClearance) ? math.clamp(rawJunctionClearance, 0f, 100f) : config.JunctionClearance;
-            float edgeMargin = request.TryGetFloat("edgeMargin", out float rawEdgeMargin) ? math.clamp(rawEdgeMargin, 0f, 1000f) : config.EdgeMargin;
-            float obstacleClearance = request.TryGetFloat("obstacleClearance", out float rawObstacleClearance) ? math.clamp(rawObstacleClearance, 0f, 100f) : config.ObstacleClearance;
-            float riverBankClearance = request.TryGetFloat("riverBankClearance", out float rawRiverBankClearance) ? math.clamp(rawRiverBankClearance, 0f, 100f) : config.RiverBankClearance;
+            float junctionClearance = request.TryGetFloat("junctionClearance", out float rawJunctionClearance)
+                ? math.clamp(rawJunctionClearance, CityPlanLimits.MinJunctionClearance, CityPlanLimits.MaxJunctionClearance)
+                : config.JunctionClearance;
+            float edgeMargin = request.TryGetFloat("edgeMargin", out float rawEdgeMargin)
+                ? math.clamp(rawEdgeMargin, CityPlanLimits.MinEdgeMargin, CityPlanLimits.MaxEdgeMargin)
+                : config.EdgeMargin;
+            float obstacleClearance = request.TryGetFloat("obstacleClearance", out float rawObstacleClearance)
+                ? math.clamp(rawObstacleClearance, CityPlanLimits.MinObstacleClearance, CityPlanLimits.MaxObstacleClearance)
+                : config.ObstacleClearance;
+            float riverBankClearance = request.TryGetFloat("riverBankClearance", out float rawRiverBankClearance)
+                ? math.clamp(rawRiverBankClearance, CityPlanLimits.MinRiverBankClearance, CityPlanLimits.MaxRiverBankClearance)
+                : config.RiverBankClearance;
 
             float lineMinX = minX <= -mapHalf + 0.01f ? -mapHalf + edgeMargin : minX;
             float lineMaxX = maxX >= mapHalf - 0.01f ? mapHalf - edgeMargin : maxX;
@@ -555,7 +577,10 @@ namespace CS2MCP
                 Terrain = baseSnapshot.Terrain,
                 Water = baseSnapshot.Water,
             };
-            StartCityPlanJob(planKey, inputs, request);
+            if (!StartCityPlanJob(planKey, inputs, request))
+            {
+                return BridgeResponse.Error(503, "plan is finishing; retry later");
+            }
             return null;
         }
 
@@ -580,9 +605,13 @@ namespace CS2MCP
         {
             lock (m_PlanGate)
             {
-                if (!m_PlanJobs.TryGetValue(key, out CityPlanJob job))
+                if (!m_PlanJobs.TryGetValue(key, out CityPlanJob job) || job.Sealed)
                 {
                     return false;
+                }
+                if (!request.IsInternalPlanRequest)
+                {
+                    job.NeedsJson = true;
                 }
                 job.Waiters.Add(request);
                 request.OnCancel(() => CancelPlanWaiter(job, request));
@@ -598,7 +627,7 @@ namespace CS2MCP
             }
         }
 
-        private void StartCityPlanJob(string key, CityPlanInputs inputs, BridgeRequest request)
+        private bool StartCityPlanJob(string key, CityPlanInputs inputs, BridgeRequest request)
         {
             var job = new CityPlanJob { Key = key, Inputs = inputs };
             int queued;
@@ -606,10 +635,19 @@ namespace CS2MCP
             {
                 if (m_PlanJobs.TryGetValue(key, out CityPlanJob existing))
                 {
+                    if (existing.Sealed)
+                    {
+                        return false;
+                    }
+                    if (!request.IsInternalPlanRequest)
+                    {
+                        existing.NeedsJson = true;
+                    }
                     existing.Waiters.Add(request);
                     request.OnCancel(() => CancelPlanWaiter(existing, request));
-                    return;
+                    return true;
                 }
+                job.NeedsJson = !request.IsInternalPlanRequest;
                 job.Waiters.Add(request);
                 m_PlanJobs[key] = job;
                 queued = m_PlanJobs.Count;
@@ -617,6 +655,7 @@ namespace CS2MCP
             request.OnCancel(() => CancelPlanWaiter(job, request));
             Mod.Log.Info($"city-maker plan job queued (queued/active={queued})");
             Task.Run(() => RunCityPlanJob(job));
+            return true;
         }
 
         private void CancelPlanWaiter(CityPlanJob job, BridgeRequest request)
@@ -653,7 +692,7 @@ namespace CS2MCP
             {
                 m_PlanSemaphore.Wait(job.Cancellation.Token);
                 acquired = true;
-                computation = CompleteCityPlan(job.Inputs, job.Cancellation.Token);
+                computation = CompleteCityPlan(job.Inputs, job.Cancellation.Token, job);
                 response = computation.Error ?? computation.JsonResponse;
             }
             catch (OperationCanceledException)
@@ -676,6 +715,7 @@ namespace CS2MCP
             List<BridgeRequest> waiters;
             lock (m_PlanGate)
             {
+                job.Sealed = true;
                 if (m_PlanJobs.TryGetValue(job.Key, out CityPlanJob current)
                     && ReferenceEquals(current, job))
                 {
@@ -683,6 +723,21 @@ namespace CS2MCP
                 }
                 waiters = new List<BridgeRequest>(job.Waiters);
                 job.Waiters.Clear();
+            }
+            if (response == null)
+            {
+                bool hasExternal = false;
+                foreach (BridgeRequest waiter in waiters)
+                {
+                    if (!waiter.IsInternalPlanRequest)
+                    {
+                        hasExternal = true;
+                        break;
+                    }
+                }
+                response = hasExternal
+                    ? BridgeResponse.Error(500, "plan response missing")
+                    : new BridgeResponse { Status = 200 };
             }
             Mod.Log.Info($"city-maker plan job finished waiters={waiters.Count} status={response?.Status}");
             CityPlanResult typedResult = computation != null && computation.Error == null
@@ -755,18 +810,27 @@ namespace CS2MCP
             waterDeps.Complete();
             TerrainSnapshot terrainSnapshot = TerrainSnapshot.Capture(terrain.GetHeightData());
             WaterDepthSnapshot waterSnapshot = WaterDepthSnapshot.Capture(surface);
+            List<ObstacleEdge> obstacleEdges = CollectObstacleEdges();
+            List<CityBuildingFootprint> rawBuildings = CollectBuildingFootprints(0f);
+            List<CityExistingRoad> existingRoads = CollectExistingOrdinaryRoads();
+            Dictionary<string, TunnelPrefabInfo> prefabInfos = CaptureTunnelPrefabs();
+            long estimatedBytes = terrainSnapshot.EstimatedBytes + waterSnapshot.EstimatedBytes
+                + obstacleEdges.Count * 96L
+                + rawBuildings.Count * 24L
+                + existingRoads.Count * 128L
+                + 1024L;
             return new CityPlanBaseSnapshot
             {
                 Terrain = terrainSnapshot,
                 Water = waterSnapshot,
-                ObstacleEdges = CollectObstacleEdges(),
-                RawBuildings = CollectBuildingFootprints(0f),
-                ExistingRoads = CollectExistingOrdinaryRoads(),
-                PrefabInfos = CaptureTunnelPrefabs(),
+                ObstacleEdges = obstacleEdges,
+                RawBuildings = rawBuildings,
+                ExistingRoads = existingRoads,
+                PrefabInfos = prefabInfos,
                 RoadCount = PlacedRoadQuery.CalculateEntityCount(),
                 BuildingCount = PlacedBuildingQuery.CalculateEntityCount(),
                 CapturedAt = UnityEngine.Time.realtimeSinceStartup,
-                EstimatedBytes = terrainSnapshot.EstimatedBytes + waterSnapshot.EstimatedBytes,
+                EstimatedBytes = estimatedBytes,
             };
         }
 
@@ -797,6 +861,42 @@ namespace CS2MCP
         {
             m_PlanSnapshot = null;
             m_PlanSnapshotCity = Entity.Null;
+        }
+
+        internal void TrimCityPlanSnapshotCache()
+        {
+            CityPlanBaseSnapshot snapshot = m_PlanSnapshot;
+            if (snapshot == null)
+            {
+                return;
+            }
+            bool running;
+            try
+            {
+                SimulationSystem simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
+                running = simulation != null && simulation.selectedSpeed > 0.001f;
+            }
+            catch
+            {
+                running = false;
+            }
+            bool expired = UnityEngine.Time.realtimeSinceStartup - snapshot.CapturedAt > SnapshotReuseSeconds;
+            if (!running && !expired)
+            {
+                return;
+            }
+            lock (m_PlanGate)
+            {
+                if (!ReferenceEquals(m_PlanSnapshot, snapshot))
+                {
+                    return;
+                }
+                m_PlanSnapshot = null;
+                m_PlanSnapshotCity = Entity.Null;
+            }
+            Mod.Log.Info(
+                $"city-maker plan snapshot cache released ({(running ? "simulation running" : "expired")}, " +
+                $"{snapshot.EstimatedBytes / (1024f * 1024f):F1} MB)");
         }
 
         internal void CancelAllCityPlanJobs()
@@ -865,7 +965,10 @@ namespace CS2MCP
             }
         }
 
-        private CityPlanComputation CompleteCityPlan(CityPlanInputs inputs, CancellationToken cancellationToken)
+        private CityPlanComputation CompleteCityPlan(
+            CityPlanInputs inputs,
+            CancellationToken cancellationToken,
+            CityPlanJob job)
         {
             ThrowIfPlanCancelled(cancellationToken);
             const float mapHalf = 7168f;
@@ -1875,8 +1978,17 @@ namespace CS2MCP
                 typedResult.TunnelFailuresByBlocker[pair.Key] = pair.Value;
             }
 
-            BridgeResponse jsonResponse = BridgeResponse.Json(new
+            bool needJson;
+            lock (m_PlanGate)
             {
+                job.Sealed = true;
+                needJson = job.NeedsJson;
+            }
+            BridgeResponse jsonResponse = null;
+            if (needJson)
+            {
+                jsonResponse = BridgeResponse.Json(new
+                {
                 ok = true,
                 region = new { minX, minZ, maxX, maxZ },
                 grid = new
@@ -1927,7 +2039,8 @@ namespace CS2MCP
                 pieceTotal = pieceResults != null ? pieceResults.Count : 0,
                 pieces = pieceResults,
                 note = "tunnel segments when segments=true; buildable items when pieces=true; building/executor and UI are next",
-            });
+                });
+            }
             return new CityPlanComputation
             {
                 Result = typedResult,
