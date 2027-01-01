@@ -28,6 +28,13 @@
 4. **隧道**：沿障碍/河流走廊按 `crossingSpacing` 选下穿点，采用
    `rampDown → tunnel → rampUp` 分段，洞口/坡道与路口按路宽留距
    `max(44, 本路半宽 + 20 + 12)`；`allowSteepCorridor` 控制走廊能否跨陡坡。
+   - **高山（mountain）**：沿每条网格线把连续 `Steep` 边（排除河道/河岸边，长度
+     120..2400 m）识别为山体段，生成 kind=`mountain` 的走廊与隧道候选，隧道区间覆盖
+     整个山体段，由坡道连接到两侧地面。
+   - **深度错层**：水平方向默认 `depthExtra=0 m`，垂直方向默认 `depthExtra=6 m`；
+     每条后续隧道与已规划隧道的非地面段做 2D 相交 + 竖向高差检测（阈值 4 m），冲突时
+     按 `+4 m` 逐级加深重试最多 3 次；仍冲突则记录 blocker `depthConflict`。
+     `/plan/city` 的 `tunnelPlans` 与 `/plan/tunnel` 输出 `depthExtra` / `requiredDepth`。
 5. **拆除**：与隧道冲突的既有普通道路记录到规划结果的 `demolitions`，建设前通过
    游戏推土机管线逐条拆除；成功拆除的道路写入账本 `demolished`。
 6. **建设**：零件以 `CreationDefinition + NetCourse` 批量提交，未应用件回退到原生

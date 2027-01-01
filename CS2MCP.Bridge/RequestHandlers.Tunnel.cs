@@ -227,6 +227,12 @@ namespace CS2MCP
             public float MaxRouteLength = float.NaN;
             public float JunctionClearance = float.NaN;
             public float JunctionSpacing = float.NaN;
+            public float DepthExtra = float.NaN;
+            public bool HasMountainSpan;
+            public float MountainX1;
+            public float MountainZ1;
+            public float MountainX2;
+            public float MountainZ2;
         }
 
         private sealed class TunnelPlanSegment
@@ -256,6 +262,7 @@ namespace CS2MCP
             public float DefaultWidth;
             public float MaxSlopeSteepness;
             public float RequiredDepth;
+            public float DepthExtra;
             public float DepthMargin;
             public float PortalMargin;
             public float MaxGrade;
@@ -286,6 +293,7 @@ namespace CS2MCP
             if (request.TryGetFloat("mergeGap", out v)) options.MergeGap = v;
             if (request.TryGetFloat("junctionClearance", out v)) options.JunctionClearance = v;
             if (request.TryGetFloat("junctionSpacing", out v)) options.JunctionSpacing = v;
+            if (request.TryGetFloat("depthExtra", out v)) options.DepthExtra = v;
             TunnelPlanData plan = ComputeTunnelPlan(prefabName, x1, z1, x2, z2, options, CollectObstacleEdges());
             if (plan.ErrorCode != 0)
             {
@@ -317,6 +325,7 @@ namespace CS2MCP
                         defaultWidth = plan.DefaultWidth,
                         maxSlopeSteepness = plan.MaxSlopeSteepness,
                         requiredDepth = Round3(plan.RequiredDepth),
+                        depthExtra = Round3(plan.DepthExtra),
                         maxGrade = plan.MaxGrade,
                         mergeGap = Round3(plan.MergeGap),
                     },
@@ -366,6 +375,7 @@ namespace CS2MCP
                     defaultWidth = plan.DefaultWidth,
                     maxSlopeSteepness = plan.MaxSlopeSteepness,
                     requiredDepth = Round3(plan.RequiredDepth),
+                    depthExtra = Round3(plan.DepthExtra),
                     depthMargin = plan.DepthMargin,
                     portalMargin = Round3(plan.PortalMargin),
                     maxGrade = plan.MaxGrade,
@@ -477,7 +487,10 @@ namespace CS2MCP
             float waterThreshold = options != null && !float.IsNaN(options.WaterDepth)
                 ? math.max(0.05f, options.WaterDepth)
                 : 0.5f;
-            float requiredDepth = limit * 3f + margin;
+            float extraDepth = options != null && !float.IsNaN(options.DepthExtra)
+                ? math.max(0f, options.DepthExtra)
+                : 0f;
+            float requiredDepth = limit * 3f + margin + extraDepth;
             float junctionClearance = options != null && !float.IsNaN(options.JunctionClearance)
                 ? math.clamp(options.JunctionClearance, 0f, 200f)
                 : 0f;
@@ -491,6 +504,7 @@ namespace CS2MCP
             plan.DefaultWidth = width;
             plan.MaxSlopeSteepness = prefabMaxSlope;
             plan.RequiredDepth = requiredDepth;
+            plan.DepthExtra = extraDepth;
             plan.DepthMargin = margin;
             plan.PortalMargin = portalMargin;
             plan.MaxGrade = grade;
@@ -623,6 +637,31 @@ namespace CS2MCP
                         }
                     }
                     prev = cur;
+                }
+            }
+
+            if (options != null && options.HasMountainSpan)
+            {
+                float2 m1 = new float2(options.MountainX1, options.MountainZ1);
+                float2 m2 = new float2(options.MountainX2, options.MountainZ2);
+                float t1 = math.dot(m1 - a, dir);
+                float t2 = math.dot(m2 - a, dir);
+                float ms0 = math.clamp(math.min(t1, t2), 0f, routeLength);
+                float ms1 = math.clamp(math.max(t1, t2), 0f, routeLength);
+                if (ms1 - ms0 > 0.5f)
+                {
+                    float center = (ms0 + ms1) * 0.5f;
+                    float2 point = a + dir * center;
+                    hits.Add(new ObstacleHit
+                    {
+                        Kind = "mountain",
+                        Prefab = "mountain",
+                        Station = center,
+                        IntervalStart = ms0,
+                        IntervalEnd = ms1,
+                        X = point.x,
+                        Z = point.y,
+                    });
                 }
             }
 

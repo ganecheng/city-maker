@@ -90,6 +90,11 @@ namespace CS2MCP
             public float Length;
             public int CandidateCount;
             public int SelectedCount;
+            public bool HasMountainSpan;
+            public float SpanX1;
+            public float SpanZ1;
+            public float SpanX2;
+            public float SpanZ2;
         }
 
         private sealed class CityCrossingCandidate
@@ -182,6 +187,14 @@ namespace CS2MCP
 
         private const float MinSurfacePieceLength = 20f;
         private const float MaxTunnelPieceLength = 195f;
+        private const float HorizontalTunnelDepthExtra = 0f;
+        private const float VerticalTunnelDepthExtra = 6f;
+        private const float TunnelDepthRetryStep = 4f;
+        private const int TunnelDepthRetryCount = 3;
+        private const float TunnelMinVerticalSeparation = 4f;
+        private const float MinMountainRunLength = 120f;
+        private const float MaxTunnelRouteLength = 3200f;
+        private const float MaxMountainRunLength = 2400f;
         private const int MinPrimarySpacing = CityPlanLimits.MinPrimarySpacing;
         private const int MinSecondarySpacing = CityPlanLimits.MinSecondarySpacing;
         private const int MinLocalSpacing = CityPlanLimits.MinLocalSpacing;
@@ -1228,6 +1241,8 @@ namespace CS2MCP
                 }
             }
 
+            AddMountainCorridors(edges, candidates, corridors, xLines, zLines);
+
             // Project candidate points onto their corridor axis for ~1 km binning.
             foreach (CityCrossingCandidate candidate in candidates)
             {
@@ -1337,7 +1352,7 @@ namespace CS2MCP
             var tunnelOptions = new TunnelOptions
             {
                 WaterDepth = waterDepth,
-                MaxRouteLength = 3200f,
+                MaxRouteLength = MaxTunnelRouteLength,
                 JunctionSpacing = gridStep,
             };
             var tunnelPlans = new List<CityTunnelPlan>();
@@ -1516,9 +1531,38 @@ namespace CS2MCP
                     }
                     tunnelOptions.JunctionClearance = math.max(junctionClearance,
                         RoadHalfWidthOf(crossingEdge.Level) + MaxRoadHalfWidth + 12f);
-                    TunnelPlanData tp = ComputeTunnelPlan(
-                        crossingEdge.Prefab, rx1, rz1, rx2, rz2, tunnelOptions, obstacleEdges,
-                        heightData, surface, prefabInfos, cancellationToken);
+                    tunnelOptions.HasMountainSpan = crossingCorridor.HasMountainSpan;
+                    if (crossingCorridor.HasMountainSpan)
+                    {
+                        tunnelOptions.MountainX1 = crossingCorridor.SpanX1;
+                        tunnelOptions.MountainZ1 = crossingCorridor.SpanZ1;
+                        tunnelOptions.MountainX2 = crossingCorridor.SpanX2;
+                        tunnelOptions.MountainZ2 = crossingCorridor.SpanZ2;
+                    }
+                    float baseDepthExtra = horizontal ? HorizontalTunnelDepthExtra : VerticalTunnelDepthExtra;
+                    TunnelPlanData tp = null;
+                    bool depthConflict = false;
+                    for (int depthAttempt = 0; depthAttempt <= TunnelDepthRetryCount; depthAttempt++)
+                    {
+                        tunnelOptions.DepthExtra = baseDepthExtra + depthAttempt * TunnelDepthRetryStep;
+                        tp = ComputeTunnelPlan(
+                            crossingEdge.Prefab, rx1, rz1, rx2, rz2, tunnelOptions, obstacleEdges,
+                            heightData, surface, prefabInfos, cancellationToken);
+                        depthConflict = false;
+                        if (tp.ErrorCode != 0 || !tp.Ok || tp.Zones.Count == 0)
+                        {
+                            break;
+                        }
+                        if (!TunnelPlansConflict(tp, tunnelPlans, heightData))
+                        {
+                            break;
+                        }
+                        depthConflict = true;
+                        if (depthAttempt == TunnelDepthRetryCount)
+                        {
+                            break;
+                        }
+                    }
                     if (tp.ErrorCode != 0)
                     {
                         lastReason = tp.Error;
@@ -1550,6 +1594,13 @@ namespace CS2MCP
                             rightExtra++;
                         }
                         continue;
+                    }
+                    if (depthConflict)
+                    {
+                        lastReason = "tunnel depth conflict with an earlier tunnel after depth retries";
+                        lastBlockers = new List<string> { "depthConflict" };
+                        lastBlockingEdges = new List<object>();
+                        break;
                     }
                     bool planHitsObstacle = false;
                     if (obstacleEdges != null && obstacleEdges.Count > 0)
@@ -1718,7 +1769,16 @@ namespace CS2MCP
                     ThrowIfPlanCancelled(cancellationToken);
                 }
                 float length = math.distance(new float2(edge.X1, edge.Z1), new float2(edge.X2, edge.Z2));
-                if (edge.BigWater)
+                if (edge.TunnelReplaced)
+                {
+                    countTunnelCorridor++;
+                    lengthTunnel += length;
+                }
+                else if (edge.TunnelConflictRemoved)
+                {
+                    countTunnelConflict++;
+                }
+                else if (edge.BigWater)
                 {
                     countBigWater++;
                 }
@@ -1733,15 +1793,6 @@ namespace CS2MCP
                 else if (edge.ExistingRoadBlocked)
                 {
                     countBlockedExistingRoad++;
-                }
-                else if (edge.TunnelReplaced)
-                {
-                    countTunnelCorridor++;
-                    lengthTunnel += length;
-                }
-                else if (edge.TunnelConflictRemoved)
-                {
-                    countTunnelConflict++;
                 }
                 else if (edge.Selected)
                 {
@@ -1854,6 +1905,8 @@ namespace CS2MCP
                         length = Round3(tp.RouteLength),
                     },
                     zones = tp.Zones.Count,
+                    depthExtra = Round3(tp.DepthExtra),
+                    requiredDepth = Round3(tp.RequiredDepth),
                     conflictEdgesRemoved = cityPlan.ConflictEdgesRemoved,
                     segments = tunnelSegments,
                 });
@@ -2432,6 +2485,213 @@ namespace CS2MCP
                 }
             }
             return edge;
+        }
+
+        private static void AddMountainCorridors(
+            List<CityGridEdge> edges,
+            List<CityCrossingCandidate> candidates,
+            List<CityCorridor> corridors,
+            List<CityGridLine> xLines,
+            List<CityGridLine> zLines)
+        {
+            int xIntervals = xLines.Count - 1;
+            int zIntervals = zLines.Count - 1;
+            if (xIntervals <= 0 || zIntervals <= 0)
+            {
+                return;
+            }
+            int verticalOffset = zLines.Count * xIntervals;
+
+            for (int j = 0; j < zLines.Count; j++)
+            {
+                int i = 0;
+                while (i < xIntervals)
+                {
+                    int edgeId = j * xIntervals + i;
+                    if (!IsMountainEdge(edges[edgeId]))
+                    {
+                        i++;
+                        continue;
+                    }
+                    int startEdge = i;
+                    while (i < xIntervals && IsMountainEdge(edges[j * xIntervals + i]))
+                    {
+                        i++;
+                    }
+                    int endEdge = i;
+                    float startCoord = xLines[startEdge].Coord;
+                    float endCoord = xLines[endEdge].Coord;
+                    AddMountainRun(edges, candidates, corridors, true,
+                        zLines[j].Coord, startCoord, endCoord, j * xIntervals, startEdge, endEdge, xLines);
+                }
+            }
+
+            for (int i = 0; i < xLines.Count; i++)
+            {
+                int j = 0;
+                while (j < zIntervals)
+                {
+                    int edgeId = verticalOffset + i * zIntervals + j;
+                    if (!IsMountainEdge(edges[edgeId]))
+                    {
+                        j++;
+                        continue;
+                    }
+                    int startEdge = j;
+                    while (j < zIntervals && IsMountainEdge(edges[verticalOffset + i * zIntervals + j]))
+                    {
+                        j++;
+                    }
+                    int endEdge = j;
+                    float startCoord = zLines[startEdge].Coord;
+                    float endCoord = zLines[endEdge].Coord;
+                    AddMountainRun(edges, candidates, corridors, false,
+                        xLines[i].Coord, startCoord, endCoord, verticalOffset + i * zIntervals, startEdge, endEdge, zLines);
+                }
+            }
+        }
+
+        private static bool IsMountainEdge(CityGridEdge edge)
+        {
+            return edge.Steep && !edge.HasRiver && !edge.WaterBankBlocked;
+        }
+
+        private static void AddMountainRun(
+            List<CityGridEdge> edges,
+            List<CityCrossingCandidate> candidates,
+            List<CityCorridor> corridors,
+            bool horizontal,
+            float fixedCoord,
+            float startCoord,
+            float endCoord,
+            int edgeOffset,
+            int startEdge,
+            int endEdge,
+            List<CityGridLine> lineCoords)
+        {
+            float length = endCoord - startCoord;
+            if (length < MinMountainRunLength || length > MaxMountainRunLength)
+            {
+                return;
+            }
+            float center = (startCoord + endCoord) * 0.5f;
+            int centerEdge = startEdge;
+            while (centerEdge + 1 < endEdge && lineCoords[centerEdge + 1].Coord < center)
+            {
+                centerEdge++;
+            }
+            int edgeIndex = edgeOffset + centerEdge;
+            CityGridEdge edge = edges[edgeIndex];
+            var corridor = new CityCorridor
+            {
+                Id = corridors.Count,
+                Kind = "mountain",
+                Axis = horizontal ? new float2(1f, 0f) : new float2(0f, 1f),
+                UMin = startCoord,
+                UMax = endCoord,
+                Length = length,
+                HasMountainSpan = true,
+                SpanX1 = horizontal ? startCoord : fixedCoord,
+                SpanZ1 = horizontal ? fixedCoord : startCoord,
+                SpanX2 = horizontal ? endCoord : fixedCoord,
+                SpanZ2 = horizontal ? fixedCoord : endCoord,
+            };
+            corridors.Add(corridor);
+            float edgeStart = lineCoords[centerEdge].Coord;
+            candidates.Add(new CityCrossingCandidate
+            {
+                EdgeId = edgeIndex,
+                CorridorId = corridor.Id,
+                Kind = "mountain",
+                U = 0f,
+                Station = center - edgeStart,
+                X = horizontal ? center : fixedCoord,
+                Z = horizontal ? fixedCoord : center,
+                Level = edge.Level,
+            });
+        }
+
+        private static bool TunnelPlansConflict(
+            TunnelPlanData candidate,
+            List<CityTunnelPlan> planned,
+            TerrainSnapshot heightData)
+        {
+            if (candidate?.Segments == null || planned == null)
+            {
+                return false;
+            }
+            foreach (CityTunnelPlan existing in planned)
+            {
+                if (existing?.Plan?.Segments == null)
+                {
+                    continue;
+                }
+                foreach (TunnelPlanSegment newSeg in candidate.Segments)
+                {
+                    if (newSeg.Role == "surface")
+                    {
+                        continue;
+                    }
+                    foreach (TunnelPlanSegment oldSeg in existing.Plan.Segments)
+                    {
+                        if (oldSeg.Role == "surface")
+                        {
+                            continue;
+                        }
+                        if (!TrySegmentIntersectionXZ(newSeg, oldSeg,
+                            out float tNew, out float tOld, out float ix, out float iz))
+                        {
+                            continue;
+                        }
+                        float ground = heightData.SampleHeight(new float3(ix, 0f, iz));
+                        float yNew = ground + math.lerp(newSeg.E1, newSeg.E2, tNew);
+                        float yOld = ground + math.lerp(oldSeg.E1, oldSeg.E2, tOld);
+                        if (math.abs(yNew - yOld) < TunnelMinVerticalSeparation)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static bool TrySegmentIntersectionXZ(
+            TunnelPlanSegment a,
+            TunnelPlanSegment b,
+            out float tA,
+            out float tB,
+            out float ix,
+            out float iz)
+        {
+            tA = 0f;
+            tB = 0f;
+            ix = 0f;
+            iz = 0f;
+            float2 p = new float2(a.X1, a.Z1);
+            float2 p2 = new float2(a.X2, a.Z2);
+            float2 q = new float2(b.X1, b.Z1);
+            float2 q2 = new float2(b.X2, b.Z2);
+            float2 r = p2 - p;
+            float2 s = q2 - q;
+            float denom = r.x * s.y - r.y * s.x;
+            if (math.abs(denom) < 1e-6f)
+            {
+                return false;
+            }
+            float2 qp = q - p;
+            float t = (qp.x * s.y - qp.y * s.x) / denom;
+            float u = (qp.x * r.y - qp.y * r.x) / denom;
+            const float eps = 1e-4f;
+            if (t < -eps || t > 1f + eps || u < -eps || u > 1f + eps)
+            {
+                return false;
+            }
+            tA = math.clamp(t, 0f, 1f);
+            tB = math.clamp(u, 0f, 1f);
+            ix = p.x + r.x * tA;
+            iz = p.y + r.y * tA;
+            return true;
         }
 
         private void ClassifyEdgeAgainstObstacles(
