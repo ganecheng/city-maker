@@ -15,16 +15,17 @@ Cities: Skylines II 模组：一键在全图自动生成分级道路网，遇到
   +4 m）。
 - **挡路道路先拆后建**：隧道与既有普通道路冲突时，生成前先用游戏推土机管线拆除
   挡路道路；拆除记录写入账本 `demolished`，面板显示“已拆道路”。
-- **公共服务自动建设（第二阶段）**：沿地面道路按每种建筑各自的间隔（默认值：
+- **公共服务自动建设（第二阶段）**：沿普通地面道路按每种建筑各自的间隔（默认值：
   诊所 2000 m、医院 6000 m、火葬场 2000 m、小学 2000 m、中学 6000 m、大学 10000 m、
-  消防站 2000 m、警察局 2000 m、公园 1000 m、广播电视塔 2000 m）自动放置：
-  诊所、医院、火葬场、小学、中学、大学、消防站、警察局、公园、广播电视塔；清单外
-  建筑不会自动生成。
+  消防站 2000 m、警察局 2000 m、公园 1000 m、广播电视塔 2000 m、地下停车场 300 m）
+  自动放置：诊所、医院、火葬场、小学、中学、大学、消防站、警察局、公园、广播电视塔、
+  地下停车场；清单外建筑不会自动生成。
   每种建筑独立按自己的间隔选点，按建筑实际中心校验二维最小距离（同类型至少为
-  配置间隔，不同类型至少 400 m），优先放置占地较大的类型；放置前会预检水域、
-  道路与既有建筑占用，并在道路两侧依次尝试；大型建筑（如大学）普通 200 m 街区
-  放不下时会使用外围道路外侧等可容纳位置。结果写入账本
-  `services` / `servicesGenerated`，同城同样只生成一次。
+  配置间隔，不同类型至少 400 m），按间隔从大到小、同间隔按占地从大到小优先处理；
+  只沿普通地面道路（排除隧道/高架/高速公路），且建筑足迹会避让地下隧道走廊，
+  避免建在隧道上方影响通水通电。放置前会预检水域、道路与既有建筑占用，并在道路
+  两侧依次尝试；大型建筑（如大学）普通 200 m 街区放不下时会使用外围道路外侧等
+  可容纳位置。结果写入账本 `services` / `servicesGenerated`，同城同样只生成一次。
 - **自动路口与解锁**：网格道路在路口自动连接；自动解锁全部地块/里程碑/预制体并开启
   无限资金。
 - **异步规划**：点击开始后先暂停模拟并进入“规划中”，后台线程用主线程采集的
@@ -67,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 - 停用模组：把 `Mods\CityMaker` 重命名为 `.CityMaker`。
 - 开发启动/设置备份恢复：`scripts\launch-game.ps1`。
 - 离线回归测试：`pwsh -NoProfile -ExecutionPolicy Bypass -File tests\bridge-regressions.ps1`
-  （12 项网格校验 + 125 项 P0/P1 回归检查；需要 PowerShell 7）。
+  （12 项网格校验 + 130 项 P0/P1 回归检查；需要 PowerShell 7）。
 - HTTP 集成测试（游戏内进入城市后运行）：`pwsh -File tests\citymaker-http-regressions.ps1`
   （27 项检查：single-flight、快照复用、规划取消、安全边界、NaN 回退、配置隔离与告警清除、dirty 清除接口）。
 
@@ -85,7 +86,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 配置文件：`%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\ModsData\CityMaker\config.json`
 
 推荐在 **选项 → city-maker** 中调整（含“重置为默认参数”），也可直接编辑
-`config.json`；配置版本为 v19，旧版本会自动迁移。
+`config.json`；配置版本为 v20，旧版本会自动迁移。
 
 | 字段                  | 默认值 | 说明 |
 | --------------------- | -----: | ---- |
@@ -114,6 +115,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 | `servicePoliceStationSpacing` | 2000 | 警察局沿地面道路的间隔（m） |
 | `serviceParkSpacing` | 1000 | 公园沿地面道路的间隔（m） |
 | `serviceRadioTowerSpacing` | 2000 | 广播电视塔沿地面道路的间隔（m） |
+| `serviceUndergroundParkingSpacing` | 300 | 地下停车场沿普通地面道路的间隔（m） |
 
 - 间距范围 `200..3000 / 200..2000 / 200..1000 m`（0 表示关闭该级），公共服务各间隔
   范围 `200..50000 m`；其余参数范围由

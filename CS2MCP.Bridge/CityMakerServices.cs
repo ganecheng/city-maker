@@ -25,6 +25,7 @@ namespace CS2MCP
         private const float ServiceSpatialCellSize = 64f;
         private const float ServiceRoadOverlapTolerance = 0.05f;
         private const float ServiceBuildingClearance = 1f;
+        private const float ServiceTunnelClearance = 2f;
         private const float ServiceCrossTypeClearance = 400f;
         private const float ServiceWorldHalfExtent = 7160f;
         private const int ServiceCandidatesPerCell = 8;
@@ -108,6 +109,7 @@ namespace CS2MCP
             public int WaitFrames;
             public bool SlotPrepared;
             public Dictionary<long, List<ServiceRoadSample>> RoadSamples = new Dictionary<long, List<ServiceRoadSample>>();
+            public Dictionary<long, List<ServiceRoadSample>> Tunnels = new Dictionary<long, List<ServiceRoadSample>>();
             public Dictionary<long, List<ServiceBuildingCircle>> Buildings = new Dictionary<long, List<ServiceBuildingCircle>>();
             public List<ServicePlacedPoint> PlacedServices = new List<ServicePlacedPoint>();
             public int[] TypeSpacings;
@@ -355,8 +357,24 @@ namespace CS2MCP
                             elevated = (flags.m_General & CompositionFlags.General.Elevated) != 0;
                         }
                     }
+                    if (EntityManager.HasComponent<Game.Net.Elevation>(edge))
+                    {
+                        float2 elevation = EntityManager.GetComponentData<Game.Net.Elevation>(edge).m_Elevation;
+                        if (elevation.x < -0.5f || elevation.y < -0.5f)
+                        {
+                            tunnel = true;
+                        }
+                        if (elevation.x > 0.5f || elevation.y > 0.5f)
+                        {
+                            elevated = true;
+                        }
+                    }
 
-                    if (!tunnel)
+                    if (tunnel)
+                    {
+                        AddRoadSamples(job.Tunnels, edge, curve.m_Bezier, length, roadWidth);
+                    }
+                    else
                     {
                         AddRoadSamples(job.RoadSamples, edge, curve.m_Bezier, length, roadWidth);
                     }
@@ -462,6 +480,17 @@ namespace CS2MCP
             }
             job.Slots.Sort((a, b) =>
             {
+                int spacingA = job.TypeSpacings != null && a.TypeIndex >= 0 && a.TypeIndex < job.TypeSpacings.Length
+                    ? job.TypeSpacings[a.TypeIndex]
+                    : 0;
+                int spacingB = job.TypeSpacings != null && b.TypeIndex >= 0 && b.TypeIndex < job.TypeSpacings.Length
+                    ? job.TypeSpacings[b.TypeIndex]
+                    : 0;
+                int bySpacing = spacingB.CompareTo(spacingA);
+                if (bySpacing != 0)
+                {
+                    return bySpacing;
+                }
                 float radiusA = a.TypeIndex >= 0 && a.TypeIndex < typeRadii.Length ? typeRadii[a.TypeIndex] : 0f;
                 float radiusB = b.TypeIndex >= 0 && b.TypeIndex < typeRadii.Length ? typeRadii[b.TypeIndex] : 0f;
                 int byRadius = radiusB.CompareTo(radiusA);
@@ -748,6 +777,61 @@ namespace CS2MCP
             return false;
         }
 
+        private static bool ServiceFootprintBlockedByTunnel(
+            float3 center,
+            float2 tangent,
+            float2 normal,
+            ServiceTypeAsset asset,
+            Dictionary<long, List<ServiceRoadSample>> tunnels)
+        {
+            if (tunnels == null || tunnels.Count == 0)
+            {
+                return false;
+            }
+            ServiceFootprintBounds(center, tangent, normal, asset.Width, asset.Depth,
+                out float minX, out float maxX, out float minZ, out float maxZ);
+            float pad = 26f;
+            int ix0 = (int)math.floor((minX - pad) / ServiceSpatialCellSize);
+            int ix1 = (int)math.floor((maxX + pad) / ServiceSpatialCellSize);
+            int iz0 = (int)math.floor((minZ - pad) / ServiceSpatialCellSize);
+            int iz1 = (int)math.floor((maxZ + pad) / ServiceSpatialCellSize);
+            float hw = asset.Width * 0.5f;
+            float hd = asset.Depth * 0.5f;
+            float2 c = new float2(center.x, center.z);
+            for (int ix = ix0; ix <= ix1; ix++)
+            {
+                for (int iz = iz0; iz <= iz1; iz++)
+                {
+                    if (!tunnels.TryGetValue(ServiceCellKey(ix, iz), out List<ServiceRoadSample> samples))
+                    {
+                        continue;
+                    }
+                    foreach (ServiceRoadSample sample in samples)
+                    {
+                        float2 delta = sample.Position - c;
+                        float du = math.abs(math.dot(delta, tangent)) - hw;
+                        float dv = math.abs(math.dot(delta, normal)) - hd;
+                        float distance;
+                        if (du <= 0f && dv <= 0f)
+                        {
+                            distance = 0f;
+                        }
+                        else
+                        {
+                            float ox = math.max(du, 0f);
+                            float oz = math.max(dv, 0f);
+                            distance = math.sqrt(ox * ox + oz * oz);
+                        }
+                        if (distance < sample.HalfWidth + ServiceTunnelClearance)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
         private static bool ServiceFootprintBlockedByBuilding(
             float3 center,
             float2 tangent,
@@ -885,6 +969,10 @@ namespace CS2MCP
                     continue;
                 }
                 if (ServiceFootprintBlockedByRoad(slot, position, tangent, normal, asset, job.RoadSamples))
+                {
+                    continue;
+                }
+                if (ServiceFootprintBlockedByTunnel(position, tangent, normal, asset, job.Tunnels))
                 {
                     continue;
                 }

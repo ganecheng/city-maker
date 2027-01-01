@@ -12,7 +12,7 @@ namespace CS2MCP
     /// </summary>
     public sealed class CityMakerConfig
     {
-        public const int CurrentVersion = 19;
+        public const int CurrentVersion = 20;
         public static string LastIssue { get; private set; } = "";
         private static bool s_SuppressIssueClear;
 
@@ -46,6 +46,7 @@ namespace CS2MCP
         public int ServicePoliceStationSpacing = CityMakerServiceTypes.DefaultPoliceStationSpacing;
         public int ServiceParkSpacing = CityMakerServiceTypes.DefaultParkSpacing;
         public int ServiceRadioTowerSpacing = CityMakerServiceTypes.DefaultRadioTowerSpacing;
+        public int ServiceUndergroundParkingSpacing = CityMakerServiceTypes.DefaultUndergroundParkingSpacing;
 
         public static string ConfigPath
         {
@@ -88,6 +89,7 @@ namespace CS2MCP
                 ServicePoliceStationSpacing = ServicePoliceStationSpacing,
                 ServiceParkSpacing = ServiceParkSpacing,
                 ServiceRadioTowerSpacing = ServiceRadioTowerSpacing,
+                ServiceUndergroundParkingSpacing = ServiceUndergroundParkingSpacing,
             };
         }
 
@@ -105,6 +107,7 @@ namespace CS2MCP
                 case "servicePoliceStationSpacing": return ServicePoliceStationSpacing;
                 case "serviceParkSpacing": return ServiceParkSpacing;
                 case "serviceRadioTowerSpacing": return ServiceRadioTowerSpacing;
+                case "serviceUndergroundParkingSpacing": return ServiceUndergroundParkingSpacing;
                 default: return 0;
             }
         }
@@ -134,6 +137,7 @@ namespace CS2MCP
             int oldServicePoliceStationSpacing = ServicePoliceStationSpacing;
             int oldServiceParkSpacing = ServiceParkSpacing;
             int oldServiceRadioTowerSpacing = ServiceRadioTowerSpacing;
+            int oldServiceUndergroundParkingSpacing = ServiceUndergroundParkingSpacing;
 
             Primary = CityPlanLimits.ClampPrimary(Primary);
             Secondary = CityPlanLimits.ClampSecondary(Secondary);
@@ -176,6 +180,7 @@ namespace CS2MCP
             ServicePoliceStationSpacing = CityPlanLimits.ClampServiceSpacing(ServicePoliceStationSpacing);
             ServiceParkSpacing = CityPlanLimits.ClampServiceSpacing(ServiceParkSpacing);
             ServiceRadioTowerSpacing = CityPlanLimits.ClampServiceSpacing(ServiceRadioTowerSpacing);
+            ServiceUndergroundParkingSpacing = CityPlanLimits.ClampServiceSpacing(ServiceUndergroundParkingSpacing);
 
             return Primary != oldPrimary || Secondary != oldSecondary || Local != oldLocal
                 || MaxTerrainSlope != oldSlope || WaterDepth != oldWaterDepth
@@ -192,7 +197,8 @@ namespace CS2MCP
                 || ServiceFireStationSpacing != oldServiceFireStationSpacing
                 || ServicePoliceStationSpacing != oldServicePoliceStationSpacing
                 || ServiceParkSpacing != oldServiceParkSpacing
-                || ServiceRadioTowerSpacing != oldServiceRadioTowerSpacing;
+                || ServiceRadioTowerSpacing != oldServiceRadioTowerSpacing
+                || ServiceUndergroundParkingSpacing != oldServiceUndergroundParkingSpacing;
         }
 
         public JObject ToJObject()
@@ -225,6 +231,7 @@ namespace CS2MCP
                 ["servicePoliceStationSpacing"] = ServicePoliceStationSpacing,
                 ["serviceParkSpacing"] = ServiceParkSpacing,
                 ["serviceRadioTowerSpacing"] = ServiceRadioTowerSpacing,
+                ["serviceUndergroundParkingSpacing"] = ServiceUndergroundParkingSpacing,
             };
         }
 
@@ -259,6 +266,7 @@ namespace CS2MCP
             ServicePoliceStationSpacing = ReadInt(source, "servicePoliceStationSpacing", ServicePoliceStationSpacing);
             ServiceParkSpacing = ReadInt(source, "serviceParkSpacing", ServiceParkSpacing);
             ServiceRadioTowerSpacing = ReadInt(source, "serviceRadioTowerSpacing", ServiceRadioTowerSpacing);
+            ServiceUndergroundParkingSpacing = ReadInt(source, "serviceUndergroundParkingSpacing", ServiceUndergroundParkingSpacing);
             if (sanitize)
             {
                 Sanitize();

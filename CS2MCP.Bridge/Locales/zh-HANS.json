@@ -59,6 +59,8 @@
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceParkSpacing]": "沿地面道路每隔此距离自动建设一座公园。",
   "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceRadioTowerSpacing]": "广播电视塔间隔 (m)",
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceRadioTowerSpacing]": "沿地面道路每隔此距离自动建设一座广播电视塔。",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceUndergroundParkingSpacing]": "地下停车场间隔 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceUndergroundParkingSpacing]": "沿普通地面道路每隔此距离自动建设一座地下停车场。",
 
   "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "重置为默认参数",
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "将 city-maker 的所有规划参数恢复为默认值。"

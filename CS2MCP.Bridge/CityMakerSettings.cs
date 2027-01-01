@@ -61,6 +61,7 @@ namespace CS2MCP
             ServicePoliceStationSpacing = CityMakerServiceTypes.DefaultPoliceStationSpacing;
             ServiceParkSpacing = CityMakerServiceTypes.DefaultParkSpacing;
             ServiceRadioTowerSpacing = CityMakerServiceTypes.DefaultRadioTowerSpacing;
+            ServiceUndergroundParkingSpacing = CityMakerServiceTypes.DefaultUndergroundParkingSpacing;
         }
 
         [SettingsUISection(GroupRoads)]
@@ -161,6 +162,10 @@ namespace CS2MCP
         [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
         public int ServiceRadioTowerSpacing { get; set; }
 
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServiceUndergroundParkingSpacing { get; set; }
+
         [SettingsUIButton]
         [SettingsUIConfirmation]
         [SettingsUISection(GroupActions)]
@@ -209,6 +214,7 @@ namespace CS2MCP
             ServicePoliceStationSpacing = config.ServicePoliceStationSpacing;
             ServiceParkSpacing = config.ServiceParkSpacing;
             ServiceRadioTowerSpacing = config.ServiceRadioTowerSpacing;
+            ServiceUndergroundParkingSpacing = config.ServiceUndergroundParkingSpacing;
         }
 
         private void CopyToConfig(CityMakerConfig config)
@@ -238,6 +244,7 @@ namespace CS2MCP
             config.ServicePoliceStationSpacing = ServicePoliceStationSpacing;
             config.ServiceParkSpacing = ServiceParkSpacing;
             config.ServiceRadioTowerSpacing = ServiceRadioTowerSpacing;
+            config.ServiceUndergroundParkingSpacing = ServiceUndergroundParkingSpacing;
         }
 
         public override void Apply()

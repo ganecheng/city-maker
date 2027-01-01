@@ -42,20 +42,21 @@ namespace CS2MCP
             check(CityPlanLimits.ClampServiceSpacing(0) == CityPlanLimits.MinServiceSpacing, "service spacing clamps low");
             check(CityPlanLimits.ClampServiceSpacing(99999) == CityPlanLimits.MaxServiceSpacing, "service spacing clamps high");
             check(CityPlanLimits.ClampServiceSpacing(1000) == 1000, "service spacing accepts in-range value");
-            check(CityMakerServiceTypes.All.Length == 10, "service list has exactly 10 types");
-            check(CityMakerServiceTypes.PrefabNames.Count == 10, "service prefab names unique");
+            check(CityMakerServiceTypes.All.Length == 11, "service list has exactly 11 types");
+            check(CityMakerServiceTypes.PrefabNames.Count == 11, "service prefab names unique");
             var serviceConfigKeys = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var serviceType in CityMakerServiceTypes.All)
             {
                 check(!string.IsNullOrEmpty(serviceType.ConfigKey), "service type has config key");
                 check(serviceConfigKeys.Add(serviceType.ConfigKey), "service config key unique: " + serviceType.ConfigKey);
-                check(serviceType.DefaultSpacing >= 800, "service default spacing at least 800: " + serviceType.Label);
+                check(serviceType.DefaultSpacing >= CityPlanLimits.MinServiceSpacing, "service default spacing within range: " + serviceType.Label);
                 check(serviceType.DefaultSpacing <= CityPlanLimits.MaxServiceSpacing, "service default spacing within max: " + serviceType.Label);
             }
             string[] expectedServicePrefabs =
             {
                 "MedicalClinic01", "Hospital01", "Crematorium01", "ElementarySchool01", "HighSchool01",
                 "University01", "FireStation01", "PoliceStation01", "CityPark01", "TelecomTower01",
+                "ParkingHall02",
             };
             foreach (string expectedPrefab in expectedServicePrefabs)
             {

@@ -20,6 +20,7 @@ namespace CS2MCP
         public const int DefaultPoliceStationSpacing = 2000;
         public const int DefaultParkSpacing = 1000;
         public const int DefaultRadioTowerSpacing = 2000;
+        public const int DefaultUndergroundParkingSpacing = 300;
 
         internal sealed class ServiceType
         {
@@ -49,6 +50,7 @@ namespace CS2MCP
             new ServiceType("PoliceStation01", "警察局", "servicePoliceStationSpacing", DefaultPoliceStationSpacing),
             new ServiceType("CityPark01", "公园", "serviceParkSpacing", DefaultParkSpacing),
             new ServiceType("TelecomTower01", "广播电视塔", "serviceRadioTowerSpacing", DefaultRadioTowerSpacing),
+            new ServiceType("ParkingHall02", "地下停车场", "serviceUndergroundParkingSpacing", DefaultUndergroundParkingSpacing),
         };
 
         public static readonly HashSet<string> PrefabNames = BuildPrefabSet();

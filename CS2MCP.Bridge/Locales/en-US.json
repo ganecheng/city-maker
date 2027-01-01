@@ -59,6 +59,8 @@
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceParkSpacing]": "Distance along surface roads between automatically placed parks.",
   "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceRadioTowerSpacing]": "Broadcast tower spacing (m)",
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceRadioTowerSpacing]": "Distance along surface roads between automatically placed broadcast towers.",
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceUndergroundParkingSpacing]": "Underground parking spacing (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceUndergroundParkingSpacing]": "Distance along ordinary surface roads between automatically placed underground parking buildings.",
 
   "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "Reset to defaults",
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "Restore all city-maker planning parameters to defaults."
