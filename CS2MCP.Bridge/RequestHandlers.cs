@@ -109,6 +109,8 @@ namespace CS2MCP
                     return GetCityMakerStatus();
                 case "/citymaker/start":
                     return StartCityMakerBuild(request);
+                case "/citymaker/services/start":
+                    return StartCityMakerServices(request);
                 case "/citymaker/stop":
                     return StopCityMakerBuild();
                 case "/citymaker/ledger/clear-dirty":

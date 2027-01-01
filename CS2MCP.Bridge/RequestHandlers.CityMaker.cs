@@ -21,6 +21,17 @@ namespace CS2MCP
             return TryFindPrefabByName(NetPrefabQuery, prefabName, out prefabEntity, out _);
         }
 
+        internal bool TryResolveBuildingPrefab(string prefabName, out Entity prefabEntity, out Game.Prefabs.PrefabBase prefab)
+        {
+            prefabEntity = Entity.Null;
+            prefab = null;
+            if (string.IsNullOrEmpty(prefabName))
+            {
+                return false;
+            }
+            return TryFindPrefabByName(BuildingPrefabQuery, prefabName, out prefabEntity, out prefab);
+        }
+
         private static string CityMakerPlanQuery(BridgeRequest request)
         {
             var parts = new List<string>();
@@ -48,6 +59,19 @@ namespace CS2MCP
                 ? raw
                 : CityMakerPlanQuery(request);
             bool ok = builder.Start(query, out string error);
+            return BridgeResponse.Json(new
+            {
+                ok,
+                error,
+                status = JObject.Parse(builder.StatusJson()),
+            }, ok ? 200 : 409);
+        }
+
+        private BridgeResponse StartCityMakerServices(BridgeRequest request)
+        {
+            CityMakerBuildSystem builder = World.GetOrCreateSystemManaged<CityMakerBuildSystem>();
+            string query = CityMakerPlanQuery(request);
+            bool ok = builder.StartServices(query, out string error);
             return BridgeResponse.Json(new
             {
                 ok,

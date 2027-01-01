@@ -3,6 +3,7 @@
   "Options.GROUP[CityMaker.CS2MCP.Mod.GroupRoads]": "道路网",
   "Options.GROUP[CityMaker.CS2MCP.Mod.GroupTunnel]": "隧道与障碍",
   "Options.GROUP[CityMaker.CS2MCP.Mod.GroupWater]": "河流与水域",
+  "Options.GROUP[CityMaker.CS2MCP.Mod.GroupServices]": "公共服务",
   "Options.GROUP[CityMaker.CS2MCP.Mod.GroupActions]": "操作",
 
   "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Primary]": "主路间距 (m)",
@@ -37,6 +38,9 @@
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.WaterDepthCm]": "水深超过此值判定为水域（30 表示 0.30 m）。",
   "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.SampleStep]": "采样步长 (m)",
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.SampleStep]": "沿网格线探测水域的采样步长。",
+
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceSpacing]": "公共服务间隔 (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceSpacing]": "沿地面道路每隔此距离自动建设一座公共服务建筑，按固定清单循环类型。",
 
   "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "重置为默认参数",
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "将 city-maker 的所有规划参数恢复为默认值。"

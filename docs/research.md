@@ -1,11 +1,12 @@
 # city-maker 设计与实现说明
 
-> 适用：Cities: Skylines II 1.7.0f1 · 更新：2026-12-31
+> 适用：Cities: Skylines II 1.7.0f1 · 更新：2027-01-01
 
 ## 目标与范围
 
-在全图自动生成分级道路网，遇到高速公路、铁路、输电线、河流时自动下穿隧道，并在
-路口自动连接。参数在游戏 **选项 → city-maker** 中调整，生成结果受同城账本保护。
+在全图自动生成分级道路网，遇到高速公路、铁路、输电线、河流、高山时自动下穿隧道，并在
+路口自动连接；第二阶段可沿地面道路按固定间隔自动建设公共服务建筑。参数在游戏
+**选项 → city-maker** 中调整，生成结果受同城账本保护。
 
 ## 架构
 
@@ -16,6 +17,34 @@
   `panelState` / `start` / `stop` 与 C# 通信。
 - `mcp-server/`：可选的 MCP 服务端，转发到本地 HTTP 桥接。
 - `tests/bridge-regressions.ps1`：离线回归测试（PowerShell 7）。
+
+## 公共服务（第二阶段）
+
+- **固定清单**：`CityMakerServiceTypes.All` 只包含 10 个 prefab——`MedicalClinic01`
+  （诊所）、`Hospital01`（医院）、`Crematorium01`（火葬场）、`ElementarySchool01`
+  （小学）、`HighSchool01`（中学）、`University01`（大学）、`FireStation01`（消防站）、
+  `PoliceStation01`（警察局）、`CityPark01`（公园）、`RadioMast01`（无线电塔）；
+  清单外建筑不会自动生成。
+- **间隔与选点**：`CityMakerServices.cs`（`CityMakerBuildSystem` 分部）扫描当前城市的
+  地面非高架/非隧道道路（`RoadData`，排除 Highway 与隧道），按水平/垂直/其他分组；
+  同一直线按 `serviceSpacing`（默认 1000 m，范围 200..5000）从首个可用路段起每隔该
+  距离选一个路段中点作为槽位，最后按 z/x 排序。槽位沿路两侧弯道法线放置，默认贴路
+  且面向道路。
+- **预检与循环**：每槽位先解析当前类型 prefab 的 `BuildingData.m_LotSize`（8 m 格），
+  用 64 m 网格空间索引检查路面/既有建筑占位，并用 `WaterUtils.SampleDepth` 检查
+  足迹 9 点是否入水；道路碰撞按“中心线采样点距矩形 ≥ 半宽”判定，允许建筑与路缘
+  恰好贴边。类型按 10 项顺序循环，每次放置成功后轮转；当前类型找不到位置时保留类型
+  继续扫后续槽位（单类型连续空槽上限 80，超限记失败并轮转），因此 200 m 密路网
+  放不下的医院/中学/大学会跳到外围道路外侧等可容纳槽位。实际放置走
+  `BridgeToolSystem.TryQueuePlacement` 的现有对象工具校验，失败时尝试另一侧。
+- **状态与持久化**：`StatusJson()`/`PanelStateJson()` 新增 `services` 对象
+  （state/stage/message/processed/total/built/failed/generated/failures）；账本新增
+  `services`（prefab/label/x/z/rotation 记录）与 `servicesGenerated` 标志，同城
+  生成过后拒绝再次生成；`POST /citymaker/services/start`（mutating）与 UI 触发
+  `startServices` 入口，`/citymaker/stop` 也可停止公共服务任务。
+- **实机验证**：新 Plains 测试城（区域 2.4 km、266 段道路、`serviceSpacing=400`）
+  122 个槽位生成 39 座建筑，10 种类型各 3–4 座（仅清单内类型；3 次游戏校验拒绝后
+  在后续槽位成功），账本保存 39 条 services 记录且 `servicesGenerated=true`。
 
 ## 规划与建设流程
 
@@ -45,8 +74,8 @@
 - 参数：`primary/secondary/local`、`maxTerrainSlope`、`junctionClearance`、
   `edgeMargin`、`obstacleClearance`、`riverBankClearance`、`crossingSpacing`、
   `maxWaterWidth`、`waterDepth`、`sampleStep`、`buildingClearance`、
-  `avoidBuildings`、`allowSteepCorridor`；默认值见 README，配置版本 v11（旧默认
-  `crossingSpacing=600` 自动迁移为 400）。
+  `avoidBuildings`、`allowSteepCorridor`、`serviceSpacing`；默认值见 README，配置
+  版本 v12（旧默认 `crossingSpacing=600` 自动迁移为 400，新增 `serviceSpacing=1000`）。
 - 范围由 `CityPlanLimits` 单一常量表统一 Config/Options/查询（间距
   `200..3000 / 200..2000 / 200..1000 m`、坡度 `2%..50%`、路口 `20..120`、净距
   `0..50`、边缘 `0..1000`、`waterDepth 0.05..5`、`maxWaterWidth 20..2000` 等）；
@@ -91,11 +120,13 @@
 - 显示名统一为 `city-maker`（无大小写转换、无中文翻译）。CM 入口按钮使用
   `Button variant="floating"`（游戏原生 40rem 尺寸、6rem 圆角）；面板标题用
   `text-transform: none` 覆盖游戏主题。
-- CM 面板按“新地图一次性建城”收敛：CM 入口按钮始终保留；只保留阶段/进度、
-  成功/失败、已建路段、已拆道路（>0）、单行消息、异常提示、单一“开始生成”按钮与
-  失败摘要（最多 3 条）；不再提供界面停止/恢复按钮（HTTP `/citymaker/stop`、
-  `clear-dirty` 仍保留供调试）。`ledger > 0` 后隐藏“开始生成”，再次打开 CM 查看结果；
-  完成消息与阶段名重复时只显示阶段/计数，不再重复显示成功/失败段数。
+- CM 面板改为“道路 / 公共服务”双 Tab（`Button variant="flat"` + `selected`+
+  本地 `.tabActive` 下划线）：道路页保留“新地图一次性建城”布局；公共服务页使用同一
+  状态卡片样式展示 `services` 进度/成功失败/已建数量/失败摘要，未生成且道路已生成时
+  显示“开始生成公共服务”，`services.generated` 后隐藏按钮；两页共用账本异常 alert。
+  CM 入口按钮始终保留，不再提供界面停止/恢复按钮（HTTP `/citymaker/stop`、
+  `clear-dirty` 仍保留供调试）。`CityMakerUISystem` 除 `start` 外新增
+  `startServices` 触发绑定。
 - 状态更新：`CityMakerUISystem` 使用 `PanelStateJson()` 精简快照（不含 `plan`），
   状态变化时立即推送、任务运行中约 10 Hz 节流；HTTP `/citymaker/*` 仍返回完整
   `StatusJson()`。
@@ -106,9 +137,9 @@
 ## 验证与已知限制
 
 - 已覆盖：13 张内置地图全量构建历史验证 0 失败；Plains 默认规划 `3102` 件 /
-  `78` 个隧道方案；`12 + 69` 项离线回归检查（网格/全参数范围、NaN 拒绝、超时判定、
-  请求过期/取消、异步完成、POCO JSON 名保持、原子写/失败清理、唯一 `.corrupt`、`.bak`
-  恢复、dirty 标记与自动恢复判定）；`27` 项 HTTP 集成检查
+  `78` 个隧道方案；`12 + 86` 项离线回归检查（网格/全参数范围、公共服务清单与间隔、
+  NaN 拒绝、超时判定、请求过期/取消、异步完成、POCO JSON 名保持、原子写/失败清理、
+  唯一 `.corrupt`、`.bak` 恢复、dirty 标记与自动恢复判定）；`27` 项 HTTP 集成检查
   （`tests/citymaker-http-regressions.ps1`，需游戏运行：single-flight、快照复用、
   规划取消、GET/Origin 安全边界、clear-dirty 路由、NaN 回退、配置隔离与告警清除）。
 - 已知限制：既有普通道路整边避让，不自动切分接入；不建立高速互通立交；不支持自动

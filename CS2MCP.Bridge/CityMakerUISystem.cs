@@ -33,11 +33,18 @@ namespace CS2MCP
             m_PanelState = new ValueBinding<string>(Group, "panelState", initial, ValueWriters.Create<string>());
             AddBinding(m_PanelState);
             AddBinding(new TriggerBinding<string>(Group, "start", OnStart, ValueReaders.Create<string>()));
+            AddBinding(new TriggerBinding<string>(Group, "startServices", OnStartServices, ValueReaders.Create<string>()));
         }
 
         private void OnStart(string query)
         {
             m_Builder.Start(query ?? "", out string _);
+            PushState();
+        }
+
+        private void OnStartServices(string query)
+        {
+            m_Builder.StartServices(query ?? "", out string _);
             PushState();
         }
 

@@ -89,6 +89,7 @@ namespace CS2MCP
                 },
             });
             InitializeBatch();
+            InitializeServices();
         }
 
         public bool IsBusy =>
@@ -97,7 +98,8 @@ namespace CS2MCP
             || m_State == "running"
             || m_State == "stopping"
             || BatchActive
-            || m_DemolitionJob != null;
+            || m_DemolitionJob != null
+            || m_ServiceJob != null;
 
         public int StatusRevision => m_StatusRevision;
 
@@ -142,6 +144,7 @@ namespace CS2MCP
             m_LastBuilt = 0;
             m_LastFailed = 0;
             ResetBatchState();
+            ResetServiceState();
             m_LastConfigIssue = CityMakerConfig.LastIssue ?? "";
             GetHandlers()?.CancelAllCityPlanJobs();
             NotifyStatusChanged();
@@ -271,7 +274,7 @@ namespace CS2MCP
             {
                 return;
             }
-            if (m_Job != null || BatchActive)
+            if (m_Job != null || BatchActive || m_ServiceJob != null)
             {
                 return;
             }
@@ -323,6 +326,7 @@ namespace CS2MCP
             m_Ledger.Clear();
             m_LedgerSet.Clear();
             m_DemolishedRoads = new JArray();
+            ResetLoadedServiceLedger();
             m_LedgerCorrupt = false;
             m_LedgerCorruptReason = "";
             m_LedgerDirty = false;
@@ -356,6 +360,7 @@ namespace CS2MCP
                 m_Ledger.Clear();
                 m_LedgerSet.Clear();
                 m_DemolishedRoads = new JArray();
+                ResetLoadedServiceLedger();
                 try
                 {
                     JObject root = JObject.Parse(File.ReadAllText(candidate));
@@ -404,6 +409,7 @@ namespace CS2MCP
             m_Ledger.Clear();
             m_LedgerSet.Clear();
             m_DemolishedRoads = new JArray();
+            ResetLoadedServiceLedger();
             m_LedgerCorrupt = true;
             m_LedgerCorruptReason = lastError != null
                 ? $"{lastError.GetType().Name}: {lastError.Message}"
@@ -443,6 +449,33 @@ namespace CS2MCP
                 }
                 m_DemolishedRoads = (JArray)demolishedArray.DeepClone();
             }
+            JToken servicesToken = root["services"];
+            if (servicesToken != null && servicesToken.Type != JTokenType.Null)
+            {
+                if (!(servicesToken is JArray servicesArray))
+                {
+                    throw new InvalidDataException("services is not an array");
+                }
+                foreach (JToken token in servicesArray)
+                {
+                    if (!(token is JObject record))
+                    {
+                        malformed++;
+                        continue;
+                    }
+                    string prefab = record.Value<string>("prefab");
+                    float x = record.Value<float?>("x") ?? float.NaN;
+                    float z = record.Value<float?>("z") ?? float.NaN;
+                    if (string.IsNullOrEmpty(prefab) || !IsFinite(x) || !IsFinite(z))
+                    {
+                        malformed++;
+                        continue;
+                    }
+                    m_ServiceRecords.Add((JObject)record.DeepClone());
+                }
+            }
+            m_ServicesGenerated = root.Value<bool?>("servicesGenerated") ?? (m_ServiceRecords.Count > 0);
+            m_ServiceBuiltTotal = m_ServiceRecords.Count;
             JToken roadsToken = root["roads"];
             if (roadsToken == null || roadsToken.Type == JTokenType.Null)
             {
@@ -600,6 +633,8 @@ namespace CS2MCP
                 }
                 root["roads"] = roads;
                 root["demolished"] = m_DemolishedRoads;
+                root["services"] = m_ServiceRecords;
+                root["servicesGenerated"] = m_ServicesGenerated;
                 string path = GetLedgerPath(m_LedgerCity);
                 AtomicFile.WriteAllText(path, root.ToString(Newtonsoft.Json.Formatting.None));
                 if (!string.IsNullOrEmpty(m_LedgerSaveError))
@@ -672,6 +707,15 @@ namespace CS2MCP
         public bool Stop(out string error)
         {
             error = null;
+            if (m_ServiceJob != null)
+            {
+                m_ServiceJob.StopRequested = true;
+                m_ServiceJob.Message = "正在停止…";
+                m_ServiceState = "stopping";
+                m_ServiceMessage = "正在停止…";
+                NotifyStatusChanged();
+                return true;
+            }
             if (m_PlanRequest != null)
             {
                 m_PlanRequest.Cancel();
@@ -1399,6 +1443,7 @@ namespace CS2MCP
                 {
                     StepDemolitions();
                 }
+                StepServices();
                 if (m_BatchNeedsSubmit)
                 {
                     SubmitBatchDefinitions();
@@ -1415,6 +1460,34 @@ namespace CS2MCP
             catch (Exception e)
             {
                 Mod.Log.Warn($"city-maker build error: {e.GetType().Name}: {e.Message}");
+                string detail = $"{e.GetType().Name}: {e.Message}";
+                if (m_ServiceJob != null)
+                {
+                    ServiceJob failed = m_ServiceJob;
+                    m_ServiceJob = null;
+                    m_ServiceState = "failed";
+                    m_ServiceMessage = $"内部错误：{detail}";
+                    m_ServiceProcessed = failed.Processed;
+                    m_ServiceTotal = failed.Slots.Count;
+                    m_ServiceFailed = failed.Failed;
+                    m_ServiceFailures = failed.Failures;
+                    m_ServiceBuiltTotal = m_ServiceRecords.Count;
+                    if (failed.Built > 0)
+                    {
+                        m_ServicesGenerated = true;
+                    }
+                    try
+                    {
+                        SaveLedger();
+                    }
+                    catch (Exception saveError)
+                    {
+                        Mod.Log.Warn($"city-maker services ledger save after error failed: {saveError.GetType().Name}: {saveError.Message}");
+                    }
+                    RestoreSimulation();
+                    NotifyStatusChanged();
+                    return;
+                }
                 if (m_PausedByUs || m_State == "planning" || m_State == "running" || m_State == "stopping")
                 {
                     m_PlanRequest = null;
@@ -1427,7 +1500,7 @@ namespace CS2MCP
                     m_PendingDemolitionRecord = null;
                     ResetBatchState();
                     m_State = "failed";
-                    m_Message = $"内部错误：{e.GetType().Name}: {e.Message}";
+                    m_Message = $"内部错误：{detail}";
                     RestoreSimulation();
                     NotifyStatusChanged();
                 }
@@ -1524,6 +1597,7 @@ namespace CS2MCP
                 ["ledgerSaveError"] = m_LedgerSaveError ?? "",
                 ["configIssue"] = CityMakerConfig.LastIssue ?? "",
                 ["failures"] = failures,
+                ["services"] = BuildServiceStatusObject(maxFailures),
             };
             if (includePlan)
             {

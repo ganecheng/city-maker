@@ -39,6 +39,22 @@ namespace CS2MCP
             check(!CityPlanLimits.ExceedsGrid(2, 2, out _), "minimal grid allowed");
             check(CityPlanLimits.ExceedsPieceLimit(30001), "piece limit enforced");
             check(!CityPlanLimits.ExceedsPieceLimit(30000), "piece limit boundary allowed");
+            check(CityPlanLimits.ClampServiceSpacing(0) == CityPlanLimits.MinServiceSpacing, "service spacing clamps low");
+            check(CityPlanLimits.ClampServiceSpacing(99999) == CityPlanLimits.MaxServiceSpacing, "service spacing clamps high");
+            check(CityPlanLimits.ClampServiceSpacing(1000) == 1000, "service spacing accepts in-range value");
+            check(CityPlanLimits.DefaultServiceSpacing == 1000, "service spacing default");
+            check(CityMakerServiceTypes.All.Length == 10, "service list has exactly 10 types");
+            check(CityMakerServiceTypes.PrefabNames.Count == 10, "service prefab names unique");
+            string[] expectedServicePrefabs =
+            {
+                "MedicalClinic01", "Hospital01", "Crematorium01", "ElementarySchool01", "HighSchool01",
+                "University01", "FireStation01", "PoliceStation01", "CityPark01", "RadioMast01",
+            };
+            foreach (string expectedPrefab in expectedServicePrefabs)
+            {
+                check(CityMakerServiceTypes.PrefabNames.Contains(expectedPrefab), "service list includes " + expectedPrefab);
+            }
+            check(!CityMakerServiceTypes.PrefabNames.Contains("College01"), "unlisted building not in service list");
 
             // P0 request expiry / cancellation.
             var fresh = new BridgeRequest();

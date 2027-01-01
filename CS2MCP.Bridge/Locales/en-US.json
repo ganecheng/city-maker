@@ -3,6 +3,7 @@
   "Options.GROUP[CityMaker.CS2MCP.Mod.GroupRoads]": "Road Network",
   "Options.GROUP[CityMaker.CS2MCP.Mod.GroupTunnel]": "Tunnels & Obstacles",
   "Options.GROUP[CityMaker.CS2MCP.Mod.GroupWater]": "Rivers & Water",
+  "Options.GROUP[CityMaker.CS2MCP.Mod.GroupServices]": "Public Services",
   "Options.GROUP[CityMaker.CS2MCP.Mod.GroupActions]": "Actions",
 
   "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.Primary]": "Primary spacing (m)",
@@ -37,6 +38,9 @@
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.WaterDepthCm]": "Depth above which cells count as water (30 means 0.30 m).",
   "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.SampleStep]": "Sampling step (m)",
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.SampleStep]": "Sampling step used to detect water along grid lines.",
+
+  "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceSpacing]": "Public service spacing (m)",
+  "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ServiceSpacing]": "Distance along surface roads between automatically placed public service buildings (one building per interval, cycling through the listed types).",
 
   "Options.OPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "Reset to defaults",
   "Options.OPTION_DESCRIPTION[CityMaker.CS2MCP.Mod.CityMakerSettings.ResetSettings]": "Restore all city-maker planning parameters to defaults."

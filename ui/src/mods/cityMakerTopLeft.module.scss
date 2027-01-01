@@ -53,6 +53,31 @@ $warning-text: #ffe69c;
   background-color: $surface-card;
 }
 
+.tabs {
+  display: flex;
+  margin-bottom: $space-3;
+  border-bottom-width: 1rem;
+  border-bottom-style: solid;
+  border-bottom-color: $border-subtle;
+}
+
+.tabButton {
+  flex: 1;
+  min-height: 30rem;
+  border-radius: 0rem;
+  border-bottom-width: 2rem;
+  border-bottom-style: solid;
+  border-bottom-color: transparent;
+  font-size: var(--fontSizeS);
+  font-weight: 600;
+  color: var(--menuText1Normal);
+}
+
+.tabActive {
+  border-bottom-color: var(--accentColorNormal);
+  color: var(--accentColorNormal);
+}
+
 .statusRow {
   white-space: nowrap;
 }

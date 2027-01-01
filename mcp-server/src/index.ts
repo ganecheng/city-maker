@@ -25,7 +25,7 @@ function isMutatingPath(path: string): boolean {
     path.startsWith("/sim/") ||
     path.endsWith("/set") ||
     ["/game/save", "/game/new", "/game/load", "/ui/popups/dismiss", "/city/tiles/buy", "/city/taxes/resource", "/transit/routes/create", "/transit/stops/place", "/transit/lines/create", "/transit/lines/delete"].includes(path) ||
-    ["/citymaker/start", "/citymaker/stop", "/citymaker/ledger/clear-dirty"].includes(path)
+    ["/citymaker/start", "/citymaker/services/start", "/citymaker/stop", "/citymaker/ledger/clear-dirty"].includes(path)
   );
 }
 

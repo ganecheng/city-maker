@@ -56,9 +56,15 @@
 ## 当前面板结构
 
 - `ui/src/mods/cityMakerTopLeft.tsx`：`Button variant="floating"` 入口（始终显示）+
-  `Panel`；内容为状态卡片（阶段/进度、成功/失败、已建路段、已拆道路、单行消息；消息
-  与阶段名重复时不显示）、异常 alert（`ledgerCorrupt` / `ledgerDirty` / `ledgerSaveError`
+  `Panel`；顶部“道路 / 公共服务”双 Tab（`Button variant="flat"` + `selected`）。
+  道路 Tab：状态卡片（阶段/进度、成功/失败、已建路段、已拆道路、单行消息；消息与
+  阶段名重复时不显示）、异常 alert（`ledgerCorrupt` / `ledgerDirty` / `ledgerSaveError`
   / `configIssue`）、未生成时的单一“开始生成”按钮与失败摘要（前 3 条）；`ledger > 0`
-  后隐藏“开始生成”按钮，再次打开 CM 只查看结果；账本异常时禁用开始按钮。
-- `CS2MCP.Bridge/CityMakerUISystem.cs`：`PanelStateJson()` 精简快照（不含 `plan`），
-  空闲时按状态版本推送、运行中约 10 Hz 节流；完整 `StatusJson()` 仅供 HTTP 接口。
+  后隐藏“开始生成”按钮。公共服务 Tab：公共服务状态卡片（阶段/进度、成功/失败、
+  已建公共服务、单行消息）、相同异常 alert、道路已生成且公共服务未生成时的“开始生成
+  公共服务”按钮、说明提示与失败摘要；`services.generated` 后隐藏按钮只查看结果。
+  账本异常时禁用开始按钮。
+- `CS2MCP.Bridge/CityMakerUISystem.cs`：`PanelStateJson()` 精简快照（不含 `plan`，
+  含 `services` 嵌套状态），空闲时按状态版本推送、运行中约 10 Hz 节流；完整
+  `StatusJson()` 仅供 HTTP 接口。UI 触发绑定为 `start`（道路）与 `startServices`
+  （公共服务）。

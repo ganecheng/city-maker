@@ -42,6 +42,9 @@ namespace CS2MCP
         public const float MaxMaxWaterWidth = 2000f;
         public const int MinSampleStep = 5;
         public const int MaxSampleStep = 100;
+        public const int MinServiceSpacing = 200;
+        public const int MaxServiceSpacing = 5000;
+        public const int DefaultServiceSpacing = 1000;
 
         public static float Clamp(float value, float min, float max)
         {
@@ -74,6 +77,11 @@ namespace CS2MCP
         public static int ClampLocal(int value)
         {
             return ClampSpacing(value, MinLocalSpacing, MaxLocalSpacing);
+        }
+
+        public static int ClampServiceSpacing(int value)
+        {
+            return Math.Max(MinServiceSpacing, Math.Min(MaxServiceSpacing, value));
         }
 
         public static long EdgeCount(int xLines, int zLines)

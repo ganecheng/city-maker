@@ -18,13 +18,14 @@ namespace CS2MCP
     /// 属性变更后通过 Apply 写回 ModsData/CityMaker/config.json，规划器 / HTTP 接口继续读取该文件。
     /// </summary>
     [FileLocation("ModsSettings/CityMaker/CityMaker")]
-    [SettingsUIGroupOrder(GroupRoads, GroupTunnel, GroupWater, GroupActions)]
-    [SettingsUIShowGroupName(GroupRoads, GroupTunnel, GroupWater, GroupActions)]
+    [SettingsUIGroupOrder(GroupRoads, GroupTunnel, GroupWater, GroupServices, GroupActions)]
+    [SettingsUIShowGroupName(GroupRoads, GroupTunnel, GroupWater, GroupServices, GroupActions)]
     public sealed class CityMakerSettings : ModSetting
     {
         private const string GroupRoads = "GroupRoads";
         private const string GroupTunnel = "GroupTunnel";
         private const string GroupWater = "GroupWater";
+        private const string GroupServices = "GroupServices";
         private const string GroupActions = "GroupActions";
         private const string LocaleResourcePrefix = "CityMaker.Locales.";
 
@@ -50,6 +51,7 @@ namespace CS2MCP
             WaterDepthCm = 30;
             SampleStep = 15;
             AllowSteepCorridor = true;
+            ServiceSpacing = CityPlanLimits.DefaultServiceSpacing;
         }
 
         [SettingsUISection(GroupRoads)]
@@ -110,6 +112,10 @@ namespace CS2MCP
         [SettingsUISlider(min = CityPlanLimits.MinSampleStep, max = CityPlanLimits.MaxSampleStep, step = 5f)]
         public int SampleStep { get; set; }
 
+        [SettingsUISection(GroupServices)]
+        [SettingsUISlider(min = CityPlanLimits.MinServiceSpacing, max = CityPlanLimits.MaxServiceSpacing, step = 100f)]
+        public int ServiceSpacing { get; set; }
+
         [SettingsUIButton]
         [SettingsUIConfirmation]
         [SettingsUISection(GroupActions)]
@@ -148,6 +154,7 @@ namespace CS2MCP
             WaterDepthCm = (int)Math.Round(config.WaterDepth * 100f);
             SampleStep = (int)Math.Round(config.SampleStep);
             AllowSteepCorridor = config.AllowSteepCorridor;
+            ServiceSpacing = config.ServiceSpacing;
         }
 
         private void CopyToConfig(CityMakerConfig config)
@@ -167,6 +174,7 @@ namespace CS2MCP
             config.WaterDepth = WaterDepthCm / 100f;
             config.SampleStep = SampleStep;
             config.AllowSteepCorridor = AllowSteepCorridor;
+            config.ServiceSpacing = ServiceSpacing;
         }
 
         public override void Apply()

@@ -12,7 +12,7 @@ namespace CS2MCP
     /// </summary>
     public sealed class CityMakerConfig
     {
-        public const int CurrentVersion = 11;
+        public const int CurrentVersion = 12;
         public static string LastIssue { get; private set; } = "";
         private static bool s_SuppressIssueClear;
 
@@ -36,6 +36,7 @@ namespace CS2MCP
         public float EdgeMargin = 600f;
         public float ObstacleClearance = 8f;
         public float RiverBankClearance = 8f;
+        public int ServiceSpacing = CityPlanLimits.DefaultServiceSpacing;
 
         public static string ConfigPath
         {
@@ -68,6 +69,7 @@ namespace CS2MCP
                 EdgeMargin = EdgeMargin,
                 ObstacleClearance = ObstacleClearance,
                 RiverBankClearance = RiverBankClearance,
+                ServiceSpacing = ServiceSpacing,
             };
         }
 
@@ -86,6 +88,7 @@ namespace CS2MCP
             float oldEdgeMargin = EdgeMargin;
             float oldObstacleClearance = ObstacleClearance;
             float oldRiverBankClearance = RiverBankClearance;
+            int oldServiceSpacing = ServiceSpacing;
 
             Primary = CityPlanLimits.ClampPrimary(Primary);
             Secondary = CityPlanLimits.ClampSecondary(Secondary);
@@ -118,13 +121,15 @@ namespace CS2MCP
                 CityPlanLimits.MinObstacleClearance, CityPlanLimits.MaxObstacleClearance, 8f);
             RiverBankClearance = Clamp(RiverBankClearance,
                 CityPlanLimits.MinRiverBankClearance, CityPlanLimits.MaxRiverBankClearance, 8f);
+            ServiceSpacing = CityPlanLimits.ClampServiceSpacing(ServiceSpacing);
 
             return Primary != oldPrimary || Secondary != oldSecondary || Local != oldLocal
                 || MaxTerrainSlope != oldSlope || WaterDepth != oldWaterDepth
                 || MaxWaterWidth != oldMaxWaterWidth || CrossingSpacing != oldCrossingSpacing
                 || SampleStep != oldSampleStep || BuildingClearance != oldBuildingClearance
                 || JunctionClearance != oldJunctionClearance || EdgeMargin != oldEdgeMargin
-                || ObstacleClearance != oldObstacleClearance || RiverBankClearance != oldRiverBankClearance;
+                || ObstacleClearance != oldObstacleClearance || RiverBankClearance != oldRiverBankClearance
+                || ServiceSpacing != oldServiceSpacing;
         }
 
         public JObject ToJObject()
@@ -147,6 +152,7 @@ namespace CS2MCP
                 ["edgeMargin"] = Math.Round(EdgeMargin, 2),
                 ["obstacleClearance"] = Math.Round(ObstacleClearance, 2),
                 ["riverBankClearance"] = Math.Round(RiverBankClearance, 2),
+                ["serviceSpacing"] = ServiceSpacing,
             };
         }
 
@@ -171,6 +177,7 @@ namespace CS2MCP
             EdgeMargin = ReadFloat(source, "edgeMargin", EdgeMargin);
             ObstacleClearance = ReadFloat(source, "obstacleClearance", ObstacleClearance);
             RiverBankClearance = ReadFloat(source, "riverBankClearance", RiverBankClearance);
+            ServiceSpacing = ReadInt(source, "serviceSpacing", ServiceSpacing);
             if (sanitize)
             {
                 Sanitize();
