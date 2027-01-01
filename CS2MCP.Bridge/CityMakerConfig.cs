@@ -12,7 +12,7 @@ namespace CS2MCP
     /// </summary>
     public sealed class CityMakerConfig
     {
-        public const int CurrentVersion = 10;
+        public const int CurrentVersion = 11;
         public static string LastIssue { get; private set; } = "";
         private static bool s_SuppressIssueClear;
 
@@ -27,7 +27,7 @@ namespace CS2MCP
         public float MaxTerrainSlope = 0.18f;
         public float WaterDepth = 0.3f;
         public float MaxWaterWidth = 600f;
-        public float CrossingSpacing = 600f;
+        public float CrossingSpacing = 400f;
         public float SampleStep = 15f;
         public float BuildingClearance = 2f;
         public bool AvoidBuildings = true;
@@ -105,7 +105,7 @@ namespace CS2MCP
                 ? CityPlanLimits.Clamp(MaxWaterWidth, CityPlanLimits.MinMaxWaterWidth, CityPlanLimits.MaxMaxWaterWidth)
                 : 600f;
             CrossingSpacing = Clamp(CrossingSpacing,
-                CityPlanLimits.MinCrossingSpacing, CityPlanLimits.MaxCrossingSpacing, 600f);
+                CityPlanLimits.MinCrossingSpacing, CityPlanLimits.MaxCrossingSpacing, 400f);
             SampleStep = Clamp(SampleStep,
                 CityPlanLimits.MinSampleStep, CityPlanLimits.MaxSampleStep, 15f);
             BuildingClearance = Clamp(BuildingClearance,
@@ -280,7 +280,7 @@ namespace CS2MCP
                     }
                     if (version < 8 && Math.Abs(config.CrossingSpacing - 1000f) < 0.01f)
                     {
-                        config.CrossingSpacing = 600f;
+                        config.CrossingSpacing = 400f;
                     }
                     if (version < 9)
                     {
@@ -315,6 +315,10 @@ namespace CS2MCP
                         {
                             config.RiverBankClearance = 8f;
                         }
+                    }
+                    if (version < 11 && Math.Abs(config.CrossingSpacing - 600f) < 0.01f)
+                    {
+                        config.CrossingSpacing = 400f;
                     }
                 }
                 bool sanitized = config.Sanitize();

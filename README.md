@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 配置文件：`%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\ModsData\CityMaker\config.json`
 
 推荐在 **选项 → city-maker** 中调整（含“重置为默认参数”），也可直接编辑
-`config.json`；配置版本为 v10，旧版本会自动迁移。
+`config.json`；配置版本为 v11，旧版本会自动迁移。
 
 | 字段                  | 默认值 | 说明 |
 | --------------------- | -----: | ---- |
@@ -84,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 | `edgeMargin`          |    600 | 地图边缘内缩留距（m） |
 | `obstacleClearance`   |      8 | 与高速/铁路/输电线净距（m） |
 | `riverBankClearance`  |      8 | 与河岸/水岸净距（m） |
-| `crossingSpacing`     |    600 | 同一障碍走廊下穿点的期望间隔（m） |
+| `crossingSpacing`     |    400 | 同一障碍走廊下穿点的期望间隔（m） |
 | `maxWaterWidth`       |    600 | 河流下穿最大水域宽度（m） |
 | `waterDepth`          |    0.3 | 判定水域的最小水深（m） |
 | `sampleStep`          |     15 | 水上/地形采样步长（m） |

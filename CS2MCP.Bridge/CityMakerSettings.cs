@@ -43,7 +43,7 @@ namespace CS2MCP
             EdgeMargin = 600;
             BuildingClearance = 2;
             AvoidBuildings = true;
-            CrossingSpacing = 600;
+            CrossingSpacing = 400;
             ObstacleClearance = 8;
             RiverBankClearance = 8;
             MaxWaterWidth = 600;

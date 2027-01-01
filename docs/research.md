@@ -45,7 +45,8 @@
 - 参数：`primary/secondary/local`、`maxTerrainSlope`、`junctionClearance`、
   `edgeMargin`、`obstacleClearance`、`riverBankClearance`、`crossingSpacing`、
   `maxWaterWidth`、`waterDepth`、`sampleStep`、`buildingClearance`、
-  `avoidBuildings`、`allowSteepCorridor`；默认值见 README，配置版本 v10（自动迁移）。
+  `avoidBuildings`、`allowSteepCorridor`；默认值见 README，配置版本 v11（旧默认
+  `crossingSpacing=600` 自动迁移为 400）。
 - 范围由 `CityPlanLimits` 单一常量表统一 Config/Options/查询（间距
   `200..3000 / 200..2000 / 200..1000 m`、坡度 `2%..50%`、路口 `20..120`、净距
   `0..50`、边缘 `0..1000`、`waterDepth 0.05..5`、`maxWaterWidth 20..2000` 等）；
