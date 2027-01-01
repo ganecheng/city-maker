@@ -153,74 +153,77 @@ export const CityMakerTopLeft = () => {
           initialPosition={{ x: 0.01, y: 0.05 }}
         >
           <div className={styles.panelScroll}>
-            <PanelSectionRow
-              className={styles.statusRow}
-              left={label}
-              right={`${state.processed} / ${state.total}`}
-            />
-            <div className={styles.progressTrack}>
-              <div className={styles.progressFill} style={{ width: `${percent}%` }} />
-            </div>
-            <PanelSectionRow
-              className={styles.statusRow}
-              left="成功 / 失败"
-              right={`${state.built} / ${state.failed}`}
-            />
-            <PanelSectionRow
-              className={styles.statusRow}
-              left="已建路段"
-              right={String(state.ledger)}
-            />
-            {state.demolished > 0 && (
+            <div className={styles.statusCard}>
               <PanelSectionRow
                 className={styles.statusRow}
-                left="已拆道路"
-                right={String(state.demolished)}
+                left={label}
+                right={`${state.processed} / ${state.total}`}
               />
-            )}
-            {state.message && (
-              <Tooltip tooltip={state.message} direction="down">
-                <div className={styles.singleLine}>{state.message}</div>
-              </Tooltip>
-            )}
+              <div className={styles.progressTrack}>
+                <div className={styles.progressFill} style={{ width: `${percent}%` }} />
+              </div>
+              <PanelSectionRow
+                className={styles.statusRow}
+                left="成功 / 失败"
+                right={`${state.built} / ${state.failed}`}
+              />
+              <PanelSectionRow
+                className={styles.statusRow}
+                left="已建路段"
+                right={String(state.ledger)}
+              />
+              {state.demolished > 0 && (
+                <PanelSectionRow
+                  className={styles.statusRow}
+                  left="已拆道路"
+                  right={String(state.demolished)}
+                />
+              )}
+              {state.message && (
+                <Tooltip tooltip={state.message} direction="down">
+                  <div className={styles.messageLine}>{state.message}</div>
+                </Tooltip>
+              )}
+            </div>
+
             {state.ledgerCorrupt && (
               <Tooltip tooltip={state.ledgerCorruptReason || "当前城市账本损坏，已阻止生成"} direction="down">
-                <div className={styles.singleLine + " " + styles.failureItem}>
-                  账本损坏，已阻止生成；请检查 ledger 或 .bak 备份
+                <div className={styles.singleLine + " " + styles.alert + " " + styles.alertDanger}>
+                  账本损坏，已阻止生成；请检查账本或备份文件
                 </div>
               </Tooltip>
             )}
             {state.ledgerDirty && (
               <Tooltip tooltip={state.ledgerDirtyReason || "上次账本未完成保存"} direction="down">
-                <div className={styles.singleLine + " " + styles.failureItem}>
+                <div className={styles.singleLine + " " + styles.alert + " " + styles.alertWarning}>
                   账本上次保存未完成，已阻止再次生成
                 </div>
               </Tooltip>
             )}
             {state.ledgerSaveError && (
               <Tooltip tooltip={state.ledgerSaveError} direction="down">
-                <div className={styles.singleLine + " " + styles.failureItem}>
+                <div className={styles.singleLine + " " + styles.alert + " " + styles.alertDanger}>
                   账本保存失败，已阻止再次生成
                 </div>
               </Tooltip>
             )}
             {state.configIssue && (
               <Tooltip tooltip={state.configIssue} direction="down">
-                <div className={styles.singleLine + " " + styles.failureItem}>
+                <div className={styles.singleLine + " " + styles.alert + " " + styles.alertWarning}>
                   配置异常：{state.configIssue}
                 </div>
               </Tooltip>
             )}
 
             {state.ledgerDirty && !state.ledgerCorrupt && (
-              <div className={styles.actions}>
+              <div className={styles.singleAction}>
                 <Button
-                  className={styles.actionButton}
+                  className={styles.clearButton}
                   variant="flat"
                   onSelect={() => trigger("CityMaker", "clearLedgerDirty", "")}
-                  tooltipLabel="确认已检查账本并删除遗留 dirty 标记"
+                  tooltipLabel="确认已检查账本，并删除遗留的未完成保存标记"
                 >
-                  清除 dirty 标记
+                  清除未完成标记
                 </Button>
               </div>
             )}

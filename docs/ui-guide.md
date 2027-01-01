@@ -50,12 +50,15 @@
 - `sass` 锁定 **1.78.0**；高版本会生成 Gameface 无法解析的 CSS Color 4 语法。
 - Gameface 避免使用：`grid-template-columns: 1fr`、`word-break`、`inset`、
   `flex-flow`、含 `var(...)` 的简写属性（改长属性，如 `background-color`）。
+- CM 面板借鉴 Bootstrap 的视觉风格（本地 SCSS 的 4/8/12rem 间距、6rem 圆角、
+  card/alert/progress/button 层次），不引入 Bootstrap 依赖或全局样式。
 
 ## 当前面板结构
 
 - `ui/src/mods/cityMakerTopLeft.tsx`：`Button variant="floating"` 入口 + `Panel`；
-  内容为阶段/进度、成功/失败、已建路段、已拆道路（>0）、单行消息、异常提示
-  （`ledgerCorrupt` / `ledgerDirty` / `ledgerSaveError` / `configIssue`）、开始/停止、
-  失败摘要（前 3 条）；账本异常时禁用开始按钮。
+  内容为状态卡片（阶段/进度、成功/失败、已建路段、已拆道路、单行消息）、异常 alert
+  （`ledgerCorrupt` / `ledgerDirty` / `ledgerSaveError` / `configIssue`）、
+  “清除未完成标记”按钮（`ledgerDirty` 且未损坏时）、开始/停止与失败摘要（前 3 条）；
+  账本异常时禁用开始按钮。
 - `CS2MCP.Bridge/CityMakerUISystem.cs`：`PanelStateJson()` 精简快照（不含 `plan`），
   空闲时按状态版本推送、运行中约 10 Hz 节流；完整 `StatusJson()` 仅供 HTTP 接口。

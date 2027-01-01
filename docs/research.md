@@ -49,11 +49,11 @@
 - `config.json` 与 `ledger-<city>.json` 使用 `.tmp` + `File.Replace` + `.bak` 原子写。
   主文件损坏时依次尝试 `.bak`（恢复并保留唯一 `.corrupt[-时间戳]`）；无可用配置时
   隔离为 `.corrupt[-时间戳]`、立即写回默认值并暴露 `configIssue`。
-- 账本构建前写 `ledger-<city>.json.dirty`，任务终止（成功/失败/取消）且保存无错时由
-  `RestoreSimulation` 清除；加载时若账本 `updated` ≥ dirty 标记时间则自动清理标记，
-  否则遗留 dirty、账本不可读/结构异常或保存失败分别通过 `ledgerDirty` /
-  `ledgerCorrupt` / `ledgerSaveError` 阻止再次生成；dirty 可通过面板或
-  `POST /citymaker/ledger/clear-dirty` 手动清除。账本匹配优先 `index/version`，指纹
+- 账本构建前写 `ledger-<city>.json.dirty`（未完成保存标记），任务终止（成功/失败/取消）
+  且保存无错时由 `RestoreSimulation` 清除；加载时若账本 `updated` ≥ 标记时间则自动
+  清理，否则遗留标记、账本不可读/结构异常或保存失败分别通过 `ledgerDirty` /
+  `ledgerCorrupt` / `ledgerSaveError` 阻止再次生成；面板显示“清除未完成标记”，
+  `POST /citymaker/ledger/clear-dirty` 可手动清除。账本匹配优先 `index/version`，指纹
   兜底；合法配置加载/保存后自动清除旧 `configIssue`，但启动初始化期间的双 Load 通过
   `SetIssueClearSuppressed` 保留隔离告警。
 
